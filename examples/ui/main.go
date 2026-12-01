@@ -261,7 +261,7 @@ func runGame() {
 			checkboxRow = checkboxRow.CutLeft(checkboxRow.W() / 2)
 			checkboxBounds := checkboxRow.CutRight(checkboxRow.H())
 			ui.TextExt("Checkbox", checkboxRow, textStyle)
-			ui.Checkbox(&checkboxVal, checkboxBounds)
+			ui.Checkbox("checkbox", &checkboxVal, checkboxBounds)
 		case "grid":
 			ui.Panel2("##panel", panelBounds)
 

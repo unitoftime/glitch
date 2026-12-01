@@ -485,25 +485,26 @@ func ButtonExt(label string, rect glitch.Rect, style Style) bool {
 	return resp.Released
 }
 
-func CheckboxExt(val *bool, rect glitch.Rect, styleTrue, styleFalse Style) bool {
+// Toggles the value when clicked. Returns true if the value has changed
+// Note: The label only identifies the checkbox (along with the PushId stack) and isn't drawn. Give each checkbox its own label,
+// because duplicate labels are told apart by their draw order, which can shift between the press and the release (ie when a list scrolls)
+func CheckboxExt(label string, val *bool, rect glitch.Rect, styleTrue, styleFalse Style) bool {
 	style := styleTrue
-	str := "##checkbox"
-	// str := "X##checkbox"
 	if !(*val) {
 		style = styleFalse
-		// str = "##checkbox"
 	}
 
-	toggle := ButtonExt(str, rect, style)
-	if toggle {
+	mask := wmHoverable | wmClickable | wmDrawPanel
+	resp := doWidget(getId(label), "", mask, style, rect)
+	if resp.Released {
 		*val = !(*val)
 	}
-	return toggle
+	return resp.Released
 }
 
-// Returns true if the value has changed
-func Checkbox(val *bool, rect glitch.Rect) bool {
-	return CheckboxExt(val, rect, gStyle.CheckboxTrue, gStyle.CheckboxFalse)
+// Toggles the value when clicked. Returns true if the value has changed (See: CheckboxExt)
+func Checkbox(label string, val *bool, rect glitch.Rect) bool {
+	return CheckboxExt(label, val, rect, gStyle.CheckboxTrue, gStyle.CheckboxFalse)
 }
 
 func Button(label string, rect glitch.Rect) bool {
