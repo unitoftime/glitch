@@ -69,11 +69,21 @@ func (u *Uniforms) SetUniform(name string, val any) {
 	if u.set == nil {
 		u.set = make(map[string]any)
 	}
-	if current, ok := u.set[name]; ok && current == val {
+	if current, ok := u.set[name]; ok && sameUniformValue(current, val) {
 		return // Skip: Unchanged, so the uniforms don't need to be rebound
 	}
 	u.set[name] = val
 	u.version++
+}
+
+// Returns true if the new uniform value is known to be the same as the current one
+// Note: Pointers (ie *Mat4) always count as changed, because the value they point to may have changed. Unknown types do too, because they may not be comparable
+func sameUniformValue(current, val any) bool {
+	switch val.(type) {
+	case float32, float64, Vec2, Vec3, Vec4, RGBA, Mat4, glMat4:
+		return current == val
+	}
+	return false
 }
 
 func (u *Uniforms) Copy() *Uniforms {

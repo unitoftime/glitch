@@ -84,10 +84,10 @@ func (s *Sorter) Draw(target BatchTarget) {
 
 		// Opaque goes front to back (0 to 255), unsorted
 		for l := range s.commands {
-			if s.DepthBump {
-				s.drawGroupedByMaterial(target, s.commands[l].Opaque)
-			} else {
+			if s.commands[l].opaqueUnbumped {
 				s.drawCommands(target, s.commands[l].Opaque, SoftwareSortNone)
+			} else {
+				s.drawGroupedByMaterial(target, s.commands[l].Opaque)
 			}
 		}
 
@@ -215,7 +215,12 @@ func (s *Sorter) Add(filler GeometryFiller, mat glMat4, mask RGBA, material Mate
 	// 	material.depth = DepthModeLess
 	// }
 
-	cmd := s.commands[layerIndex(s.currentLayer)].Add(translucent, s.translucentFirst)
+	list := &s.commands[layerIndex(s.currentLayer)]
+	if s.DepthTest && !s.DepthBump && !translucent {
+		list.opaqueUnbumped = true // Note: Recorded when added, because DepthBump can be toggled before the draw (ie to draw a multi-part sprite at one depth)
+	}
+
+	cmd := list.Add(translucent, s.translucentFirst)
 	cmd.filler = filler
 	cmd.matrix = mat
 	cmd.mask = mask
@@ -227,6 +232,8 @@ type cmdList struct {
 	Opaque      []drawCommand // TODO: This is kindof more like the unsorted list
 	Translucent []drawCommand // TODO: This is kindof more like the sorted list
 	TranslucentFirst []drawCommand // Translucent, but drawn before Translucent, see Sorter.SetTranslucentFirst
+
+	opaqueUnbumped bool // Set if an opaque command was added without a depth bump. Then commands can share a depth, so they must draw in the order they were added (See: drawGroupedByMaterial)
 }
 
 // Adds a command slot to the list and returns it, so that the caller can fill it in place rather than copying a whole command in
@@ -249,6 +256,7 @@ func (c *cmdList) Clear() {
 	c.Opaque = c.Opaque[:0]
 	c.Translucent = c.Translucent[:0]
 	c.TranslucentFirst = c.TranslucentFirst[:0]
+	c.opaqueUnbumped = false
 }
 
 type SoftwareSortMode uint8
