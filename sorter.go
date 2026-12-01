@@ -23,13 +23,15 @@ type Sorter struct {
 
 	// camera *CameraOrtho
 
-	commands []cmdList
-	keys     []uint64 // Scratch buffer for sorting, reused every draw (See: drawCommands)
+	commands    []cmdList
+	keys        []uint64            // Scratch buffer for sorting, reused every draw (See: drawCommands)
+	materialIds map[Material]uint32 // Scratch map for grouping by material, reused every draw (See: drawGroupedByMaterial)
 }
 
 func NewSorter() *Sorter {
 	return &Sorter{
-		commands: make([]cmdList, math.MaxUint8+1), // One cmdList per int8 layer
+		commands:    make([]cmdList, math.MaxUint8+1), // One cmdList per int8 layer
+		materialIds: make(map[Material]uint32),
 	}
 }
 
@@ -82,7 +84,11 @@ func (s *Sorter) Draw(target BatchTarget) {
 
 		// Opaque goes front to back (0 to 255), unsorted
 		for l := range s.commands {
-			s.drawCommands(target, s.commands[l].Opaque, SoftwareSortNone)
+			if s.DepthBump {
+				s.drawGroupedByMaterial(target, s.commands[l].Opaque)
+			} else {
+				s.drawCommands(target, s.commands[l].Opaque, SoftwareSortNone)
+			}
 		}
 
 		// Translucent goes from back to front (255 to 0)
@@ -121,6 +127,28 @@ func (s *Sorter) drawCommands(target BatchTarget, cmds []drawCommand, sortMode S
 			key = ^key
 		}
 		s.keys = append(s.keys, uint64(key)<<32|uint64(i))
+	}
+	slices.Sort(s.keys)
+
+	for _, k := range s.keys {
+		s.applyDrawCommand(target, &cmds[uint32(k)])
+	}
+}
+
+// Draws the commands grouped by material, so that fewer material changes split the batch. Within a group, commands keep the order they were added in
+// Note: Only use this for opaque, depth tested commands that each have a unique depth (See: DepthBump). Then the depth test decides what is visible
+// regardless of draw order. If two overlapping commands had the same depth, reordering could change which one is visible
+func (s *Sorter) drawGroupedByMaterial(target BatchTarget, cmds []drawCommand) {
+	// Number the materials in the order they first appear, so the key sorts by material and then by the order the commands were added
+	clear(s.materialIds)
+	s.keys = s.keys[:0]
+	for i := range cmds {
+		id, ok := s.materialIds[cmds[i].material]
+		if !ok {
+			id = uint32(len(s.materialIds))
+			s.materialIds[cmds[i].material] = id
+		}
+		s.keys = append(s.keys, uint64(id)<<32|uint64(i))
 	}
 	slices.Sort(s.keys)
 

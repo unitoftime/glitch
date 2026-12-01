@@ -34,6 +34,11 @@ func Initialize(win *glitch.Window, camera *glitch.CameraOrtho, atlas *glitch.At
 	global.camera = camera
 	global.atlas = atlas
 	global.sorter = sorter
+
+	// Note: Cached text is built with the atlas it was created from, so drop it in case the atlas changed
+	clear(global.textCache)
+	clear(global.lastTextCache)
+	global.freeText = global.freeText[:0]
 	global.geomDraw = glitch.NewGeomDraw()
 	global.geomDraw.SetColor(glitch.RGBA{1.0, 0, 0, 1.0})
 	global.debugMesh = glitch.NewMesh()
@@ -150,10 +155,13 @@ type uiGlobals struct {
 	unionBoundsSet          bool
 	unionBounds             glitch.Rect // A union of all drawn object's bounds
 	mousePos, mouseDownPos  glitch.Vec2
-	textBuffer              []*glitch.Text
-	currentTextBufferIndex  int
 	graphBuffer             []*graph.Graph
 	currentGraphBufferIndex int
+
+	// Text is cached by its content (See: getText), so it only regenerates when it changes, regardless of draw order
+	textCache     map[textKey]*glitch.Text // Text used this frame
+	lastTextCache map[textKey]*glitch.Text // Text used last frame, and not yet this frame
+	freeText      []*glitch.Text           // Text that went a frame without being used, ready to be reused
 
 	drawDraggedDrawers bool // Indicates that we should internally draw dragged objects on the mouse
 	dragItemLayer      int8
@@ -214,8 +222,9 @@ var global = uiGlobals{
 	allBounds:      make([]glitch.Rect, 0),
 	debug:          false,
 	// color: glitch.RGBA{1, 1, 1, 1},
-	textBuffer:  make([]*glitch.Text, 0),
-	graphBuffer: make([]*graph.Graph, 0),
+	graphBuffer:   make([]*graph.Graph, 0),
+	textCache:     make(map[textKey]*glitch.Text),
+	lastTextCache: make(map[textKey]*glitch.Text),
 
 	// For global interface
 	// elementsRev: make(map[eid]string),
@@ -287,7 +296,13 @@ func Clear() {
 	global.debugMesh.Draw(global.sorter, glitch.Mat4Ident) // TODO: Its a little weird to draw this on the clear. but it should technically work
 	global.debugMesh.Clear()
 
-	global.currentTextBufferIndex = 0
+	// Text that went all of last frame without being used is freed for reuse. Then this frame's text becomes last frame's
+	for _, text := range global.lastTextCache {
+		global.freeText = append(global.freeText, text)
+	}
+	clear(global.lastTextCache)
+	global.textCache, global.lastTextCache = global.lastTextCache, global.textCache
+
 	global.currentGraphBufferIndex = 0
 
 	global.unionBoundsSet = false
@@ -478,25 +493,63 @@ func MousePosition() (float64, float64) {
 	return worldSpaceMouse.X, worldSpaceMouse.Y
 }
 
-// TODO: cache based on label for more precision?
+// Everything that determines a ui text's mesh. Text with the same key can share the same cached glitch.Text
+// Note: The color isn't included because it is applied when drawing
+type textKey struct {
+	str       string
+	atlas     *glitch.Atlas
+	fontScale float64
+	shadow    glitch.Vec2
+	wordWrap  bool
+	wrapWidth float64 // Note: Only the width affects the mesh (and only when wrapping), so moving text doesn't regenerate it
+}
+
+// Returns the text for the string, with its mesh built. Text is cached by content, so unchanged text isn't regenerated
+// Note: The same text may be returned multiple times in a frame, so callers must not modify it
 // TODO: I used to pass the style scale into the text here, but it never quite lined up right. so I just scale later now
 func (g *uiGlobals) getText(str string, style TextStyle, bounds glitch.Rect) *glitch.Text {
-	if g.currentTextBufferIndex >= len(g.textBuffer) {
-		text := g.atlas.Text("", g.fontScale)
-		text.SetShadow(style.shadow)
-		g.textBuffer = append(g.textBuffer, text)
+	wrapBounds := bounds.Scaled(1.0 / (style.scale)) // TODO: a bit hacky
+	key := textKey{
+		str:       str,
+		atlas:     g.atlas,
+		fontScale: g.fontScale,
+		shadow:    style.shadow,
+		wordWrap:  style.wordWrap,
+	}
+	if style.wordWrap {
+		key.wrapWidth = wrapBounds.W()
 	}
 
-	idx := g.currentTextBufferIndex
-	g.currentTextBufferIndex++
-	// g.textBuffer[idx].Clear()
-	// g.textBuffer[idx].SetScale(style.scale)
-	g.textBuffer[idx].SetShadow(style.shadow)
-	wrapBounds := bounds.Scaled(1.0 / (style.scale)) // TODO: a bit hacky
-	g.textBuffer[idx].SetWordWrap(style.wordWrap, wrapBounds)
-	g.textBuffer[idx].SetScale(g.fontScale)
-	g.textBuffer[idx].Set(str)
-	return g.textBuffer[idx]
+	// Already used this frame
+	if text, ok := g.textCache[key]; ok {
+		return text
+	}
+
+	// Used last frame, so its mesh is already built
+	text, ok := g.lastTextCache[key]
+	if ok {
+		delete(g.lastTextCache, key)
+	} else {
+		text = g.newText()
+		text.SetShadow(style.shadow)
+		text.SetWordWrap(style.wordWrap, wrapBounds)
+		text.SetScale(g.fontScale)
+		text.Set(str)
+	}
+
+	g.textCache[key] = text
+	return text
+}
+
+// Returns a text to build into, reusing a freed one if possible
+func (g *uiGlobals) newText() *glitch.Text {
+	if n := len(g.freeText); n > 0 {
+		text := g.freeText[n-1]
+		g.freeText[n-1] = nil
+		g.freeText = g.freeText[:n-1]
+		return text
+	}
+	return g.atlas.Text("", g.fontScale)
 }
 
 // TODO: cache based on label for more precision?

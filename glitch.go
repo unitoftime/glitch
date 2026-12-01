@@ -44,7 +44,16 @@ func Run(function func()) {
 // }
 
 type Uniforms struct {
-	set map[string]any
+	set     map[string]any
+	version uint32 // Incremented whenever a value changes, so the batcher can tell that a bound material's uniforms need to be rebound
+}
+
+// Returns the version of the uniforms (See: version). Nil uniforms never change
+func (u *Uniforms) getVersion() uint32 {
+	if u == nil {
+		return 0
+	}
+	return u.version
 }
 
 func (u *Uniforms) Bind(shader *Shader) {
@@ -60,7 +69,11 @@ func (u *Uniforms) SetUniform(name string, val any) {
 	if u.set == nil {
 		u.set = make(map[string]any)
 	}
+	if current, ok := u.set[name]; ok && current == val {
+		return // Skip: Unchanged, so the uniforms don't need to be rebound
+	}
 	u.set[name] = val
+	u.version++
 }
 
 func (u *Uniforms) Copy() *Uniforms {
@@ -245,7 +258,8 @@ type globalBatcher struct {
 	lastBuffer *VertexBuffer
 	blend      BlendMode
 
-	material Material
+	material         Material
+	materialUniforms uint32 // The version of the material's uniforms that were bound (See: Uniforms.version)
 
 	shaderCache map[*Shader]struct{}
 
@@ -339,7 +353,14 @@ func (g *globalBatcher) Add(filler GeometryFiller, mat glMat4, mask RGBA, materi
 		// Note: This is kindof different from a global material. it's more like a local material
 		g.flush()
 		g.material = material
+		g.materialUniforms = material.uniforms.getVersion()
 		g.material.Bind()
+	} else if version := material.uniforms.getVersion(); version != g.materialUniforms {
+		// The material is the same, but its uniforms were changed through its uniforms pointer since they were bound.
+		// So draw the pending geometry with the old values, then rebind the uniforms
+		g.flush()
+		g.materialUniforms = version
+		material.uniforms.Bind(material.shader)
 	}
 
 	buffer := filler.GetBuffer()
@@ -368,11 +389,6 @@ func (g *globalBatcher) finish() {
 		shader.pool.Clear()
 	}
 
-	// Forget the last material, so that the first draw of the next frame always binds its material.
-	// Note: Material uniforms can be changed through the material's uniforms pointer without changing the material value itself,
-	// so without this, a material that is drawn first every frame would never upload its new uniform values
-	// TODO: Uniforms changed mid-frame on the current material still won't upload until the material switches. Could track a version on Uniforms
-	g.material = Material{}
 	// clear(g.shaderCache) // TODO: the shaderCache leaks right now, but only grows to as many shaders as the user loads which isn't that much. You cant clear here because in single shader scenarios itll never get set back again
 	g.metric.finish++
 }
