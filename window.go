@@ -33,27 +33,22 @@ type Window struct {
 	resized       bool // Set by the framebuffer size callback, so the next Update can apply the new viewport
 
 	tmpInput, input struct {
-		justPressed  [KeyLast + 1]bool
-		justReleased [KeyLast + 1]bool
-		repeated     [KeyLast + 1]bool
+		justPressed  [InputLast + 1]bool
+		justReleased [InputLast + 1]bool
+		repeated     [InputLast + 1]bool
+
+		keyboardMouseUsed bool // Set when a key, mouse button or scroll wheel is pressed. Used to track the LastInputDevice
 
 		scroll struct {
 			X, Y float64
 		}
 	}
 
-	// TODO: Could use an array? I think gamepad indexes have restrictions in glfw and browser
-	cachedGamepadStates map[Gamepad]*glfw.GamepadState
+	mousePosition     Vec2
+	lastMousePosition Vec2 // The mouse position of the last frame. Used to track the LastInputDevice
 
-	mousePosition         Vec2
-	currentPrimaryGamepad Gamepad              // Tracks the current primarily used gamepad
-	justPressedGamepad    [ButtonLast + 1]bool // Tracks buttons that were just pressed this frame
-
-	mainthreadUpdateConnectedGamepads func()
-	connectedGamepads                 []Gamepad
-	// TODO: Technically you could just store the last primaryGamepadState
-	pressedGamepad [ButtonLast + 1]bool  // Tracks buttons that are currently pressed this frame
-	gamepadAxis    [AxisLast + 1]float64 // Tracks the current axis state
+	gamepad         gamepadInput
+	lastInputDevice InputDevice
 
 	// The back and front buffers for tracking typed characters
 	typedBack, typedFront []rune
@@ -70,9 +65,9 @@ type Window struct {
 	mouseButtonCallbacks []glfw.MouseButtonCallback
 	charCallbacks        []glfw.CharCallback
 
-	repeatTracker     []repeatData
-	mouseRepeatDelay  time.Duration // amount of time delay to wait after a mouse hold to consider it repeated
-	mouseRepeatPeriod time.Duration // amount of time in between consecutive repeats after a repeat has started
+	repeatTracker []repeatData
+	repeatDelay   time.Duration // amount of time delay to wait after a mouse or gamepad hold to consider it repeated
+	repeatPeriod  time.Duration // amount of time in between consecutive repeats after a repeat has started
 
 	lastUpdateTime time.Time
 
@@ -92,7 +87,6 @@ func NewWindow(width, height int, title string, inputConfig WindowConfig) (*Wind
 		scrollCallbacks:      make([]glfw.ScrollCallback, 0),
 		keyCallbacks:         make([]glfw.KeyCallback, 0),
 		mouseButtonCallbacks: make([]glfw.MouseButtonCallback, 0),
-		cachedGamepadStates:  make(map[Gamepad]*glfw.GamepadState),
 
 		repeatTracker: []repeatData{
 			{key: MouseButtonLeft},
@@ -100,15 +94,23 @@ func NewWindow(width, height int, title string, inputConfig WindowConfig) (*Wind
 			{key: MouseButtonMiddle},
 			// TODO: Make this configurable
 			// TODO: Add all mousebuttons
-			// TODO: Add all gamepad buttons
 		},
-		mouseRepeatDelay:  350 * time.Millisecond, // Note: The total delay for first repeat is delay + period
-		mouseRepeatPeriod: 150 * time.Millisecond,
+		repeatDelay:  350 * time.Millisecond, // Note: The total delay for first repeat is delay + period
+		repeatPeriod: 150 * time.Millisecond,
+
+		gamepad: gamepadInput{
+			deadzone: defaultGamepadDeadzone,
+		},
 
 		lastUpdateTime: time.Now(),
 
 		lastWinPos:  glm.IVec2{},
 		lastWinSize: glm.IVec2{width, height},
+	}
+
+	// Note: Gamepad buttons repeat like mouse buttons do, so that holding a direction can scroll through a menu
+	for k := GamepadFirst; k <= GamepadLast; k++ {
+		win.repeatTracker = append(win.repeatTracker, repeatData{key: k})
 	}
 
 	err := mainthread.CallErr(func() error {
@@ -222,6 +224,7 @@ func NewWindow(width, height int, title string, inputConfig WindowConfig) (*Wind
 			// win.window.SetScrollCallback(func(w *glfw.Window, xoff float64, yoff float64) {
 			win.tmpInput.scroll.X += xoff
 			win.tmpInput.scroll.Y += yoff
+			win.tmpInput.keyboardMouseUsed = true
 		})
 
 		win.AddMouseButtonCallback(func(w *glfw.Window, button glfw.MouseButton, action glfw.Action, mods glfw.ModifierKey) {
@@ -229,6 +232,7 @@ func NewWindow(width, height int, title string, inputConfig WindowConfig) (*Wind
 			switch action {
 			case glfw.Press:
 				win.tmpInput.justPressed[Key(button)] = true
+				win.tmpInput.keyboardMouseUsed = true
 			case glfw.Release:
 				win.tmpInput.justReleased[Key(button)] = true
 
@@ -247,6 +251,7 @@ func NewWindow(width, height int, title string, inputConfig WindowConfig) (*Wind
 			switch action {
 			case glfw.Press:
 				win.tmpInput.justPressed[Key(key)] = true
+				win.tmpInput.keyboardMouseUsed = true
 			case glfw.Release:
 				win.tmpInput.justReleased[Key(key)] = true
 			case glfw.Repeat:
@@ -321,20 +326,16 @@ func NewWindow(width, height int, title string, inputConfig WindowConfig) (*Wind
 		glfw.PollEvents()
 
 		win.mainthreadCacheMousePosition()
+
+		// Note: Gamepads are ignored while the window is unfocused, so that a gamepad used for something else doesn't drive the game
+		win.gamepad.polled = win.gamepad.polled[:0]
+		if win.window.Focused() {
+			win.gamepad.polled = glfw.PollGamepads(win.gamepad.polled)
+		}
 	}
 
 	win.mainthreadPressed = func() {
 		win.pressed()
-	}
-
-	// Gets and caches the connected gamepads
-	win.mainthreadUpdateConnectedGamepads = func() {
-		joysticks := win.window.GetConnectedGamepads()
-
-		win.connectedGamepads = win.connectedGamepads[:0]
-		for i := range joysticks {
-			win.connectedGamepads = append(win.connectedGamepads, Gamepad(joysticks[i]))
-		}
 	}
 
 	win.Update()
@@ -381,9 +382,12 @@ func (w *Window) Update() {
 	w.tmpInput.scroll.X = 0
 	w.tmpInput.scroll.Y = 0
 
-	w.tmpInput.justPressed = [KeyLast + 1]bool{}
-	w.tmpInput.justReleased = [KeyLast + 1]bool{}
-	w.tmpInput.repeated = [KeyLast + 1]bool{}
+	w.tmpInput.justPressed = [InputLast + 1]bool{}
+	w.tmpInput.justReleased = [InputLast + 1]bool{}
+	w.tmpInput.repeated = [InputLast + 1]bool{}
+	w.tmpInput.keyboardMouseUsed = false
+
+	w.updateGamepad()
 
 	for i := range w.repeatTracker {
 		key := w.repeatTracker[i].key
@@ -391,9 +395,9 @@ func (w *Window) Update() {
 		if w.Pressed(key) {
 			w.repeatTracker[i].dur += dt
 
-			if w.repeatTracker[i].dur > w.mouseRepeatDelay {
-				if w.repeatTracker[i].dur > w.mouseRepeatPeriod {
-					w.repeatTracker[i].dur -= w.mouseRepeatPeriod
+			if w.repeatTracker[i].dur > w.repeatDelay {
+				if w.repeatTracker[i].dur > w.repeatPeriod {
+					w.repeatTracker[i].dur -= w.repeatPeriod
 					w.tmpInput.repeated[key] = true
 				}
 			}
@@ -411,50 +415,6 @@ func (w *Window) Update() {
 		w.pastedFront = w.pastedBack
 		w.pastedBack = ""
 	}
-
-	// Note: Disabled this logic because the wasm performance is really bad
-	// // --- Gamepad ---
-	// // Recalculate all active gamepads
-	// mainthread.Call(w.mainthreadUpdateConnectedGamepads)
-
-	// // 1. I need to decide the current active gamepad
-	// primaryGamepadState := w.getGamepadState(w.currentPrimaryGamepad)
-	// primaryStillActive := checkGamepadActive(primaryGamepadState)
-	// if !primaryStillActive {
-	// 	newActiveGamepad := w.findNewActiveGamepad()
-	// 	if newActiveGamepad != GamepadNone {
-	// 		w.currentPrimaryGamepad = newActiveGamepad
-	// 		primaryGamepadState = w.getGamepadState(w.currentPrimaryGamepad)
-	// 	}
-	// }
-
-	// // 2. I need to track their input for JustPressed
-	// // Note: Here we calculate the *newly* pressed buttons.
-	// // - buttons that arent pressed in the last frame, but are pressed in this new gamepad state
-	// if primaryGamepadState == nil {
-	// 	// If the primary gamepad is nil, then set everything to false, it maybe got disconnected
-	// 	w.pressedGamepad = [ButtonLast + 1]bool{}
-	// 	w.justPressedGamepad = [ButtonLast + 1]bool{}
-	// 	w.gamepadAxis = [AxisLast + 1]float64{}
-	// } else {
-	// 	for i := range primaryGamepadState.Buttons {
-	// 		if w.pressedGamepad[i] {
-	// 			// If currently pressed, then you couldn't possibly have just pressed it
-	// 			w.justPressedGamepad[i] = false
-	// 		} else {
-	// 			// Else, If the new gamepad state has this button pressed, it means this is the first frame it was pressed
-	// 			w.justPressedGamepad[i] = (primaryGamepadState.Buttons[i] == glfw.Press)
-	// 		}
-
-	// 		// Finally, set the current button state
-	// 		w.pressedGamepad[i] = (primaryGamepadState.Buttons[i] == glfw.Press)
-	// 	}
-
-	// 	// And set the current axis state
-	// 	for i := range primaryGamepadState.Axes {
-	// 		w.gamepadAxis[i] = float64(primaryGamepadState.Axes[i])
-	// 	}
-	// }
 }
 
 func (w *Window) Closed() bool {
@@ -554,6 +514,9 @@ func (w *Window) Bind() {
 func (w *Window) Pressed(key Key) bool {
 	if key == KeyUnknown {
 		return false
+	}
+	if isGamepadKey(key) {
+		return w.gamepad.down[key-GamepadFirst]
 	}
 	// TODO: You could cache these every frame to avoid calling mainthread call (ie {unset, pressed, unpressed})
 
@@ -759,22 +722,6 @@ func (w *Window) EmbeddedIframe() bool {
 func (w *Window) Add(filler GeometryFiller, mat glMat4, mask RGBA, material Material) {
 	setTarget(w)
 	global.Add(filler, mat, mask, material)
-}
-
-func (w *Window) GetConnectedGamepads() []Gamepad {
-	return w.connectedGamepads
-}
-
-func (w *Window) findNewActiveGamepad() Gamepad {
-	gamepads := w.GetConnectedGamepads()
-
-	for _, gp := range gamepads {
-		state := w.getGamepadState(gp)
-		if checkGamepadActive(state) {
-			return gp
-		}
-	}
-	return GamepadNone
 }
 
 // Sets the icon of the window

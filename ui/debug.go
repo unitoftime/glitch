@@ -170,7 +170,7 @@ func (resp *WidgetResp) valueDrag(id eid, value float64, axis glitch.Vec2, speed
 	if resp.Pressed {
 		dbg.dragId = id
 		dbg.dragStart = value
-		dbg.dragMouse = global.mousePos
+		dbg.dragMouse = global.pointer.pos
 		dbg.dragMoved = false
 	}
 	if !resp.Held || dbg.dragId != id {
@@ -178,7 +178,7 @@ func (resp *WidgetResp) valueDrag(id eid, value float64, axis glitch.Vec2, speed
 	}
 
 	global.mouseCaught = true // Note: The drag keeps the mouse even after it leaves the widget
-	delta := global.mousePos.Sub(dbg.dragMouse).Dot(axis)
+	delta := global.pointer.pos.Sub(dbg.dragMouse).Dot(axis)
 	if !dbg.dragMoved && math.Abs(delta) <= dragThreshold {
 		return value, false
 	}
@@ -606,8 +606,8 @@ func drawPopup(id eid, idx *int, items []string, button glitch.Rect) bool {
 		popup = glm.R(button.Min.X, button.Max.Y, button.Max.X, button.Max.Y+height)
 	}
 
-	clickedAway := global.win.JustPressed(glitch.MouseButtonLeft) &&
-		!popup.Contains(global.mousePos) && !button.Contains(global.mousePos)
+	clickedAway := global.pointer.pressed[PointerPrimary] &&
+		!popup.Contains(global.pointer.pos) && !button.Contains(global.pointer.pos)
 	if clickedAway || global.win.JustPressed(glitch.KeyEscape) {
 		closePopup()
 		return false

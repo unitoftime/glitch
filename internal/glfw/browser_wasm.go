@@ -110,15 +110,8 @@ func getDevicePixelRatio() float64 {
 	// return devicePixelRatio
 }
 
-var (
-	fnGetGamepads js.Value
-)
-
 func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Window, error) {
-	// Note: The gamepad API is only available in secure contexts (https or localhost)
-	if getGamepads := navigator.Get("getGamepads"); !isNilOrUndefined(getGamepads) {
-		fnGetGamepads = getGamepads.Call("bind", navigator)
-	}
+	initGamepads()
 
 	// Find a canvas, preferably one with an id of glfw
 	canvas := resolveCanvas()
@@ -170,10 +163,9 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 	}
 
 	w := &Window{
-		canvas:             canvas,
-		context:            context,
-		devicePixelRatio:   devicePixelRatio,
-		connectedJoysticks: make([]Joystick, 0, 16),
+		canvas:           canvas,
+		context:          context,
+		devicePixelRatio: devicePixelRatio,
 
 		skipAlertOnBrowserClose: true,
 	}
@@ -443,8 +435,10 @@ func SetupEventListeners(w *Window) {
 		map[string]any{"passive": false}, // Note: Lets us preventDefault on wheel events to prevent "ctrl-zoom"
 	)
 
+	w.focused = document.Call("hasFocus").Bool()
 	htmlWindow.Call("addEventListener", "focus", js.FuncOf(func(this js.Value, args []js.Value) interface{} {
 		// fmt.Println("FOCUS")
+		w.focused = true
 		if w.focusCallback != nil {
 			inFocus := true
 			go w.focusCallback(w, inFocus)
@@ -455,6 +449,7 @@ func SetupEventListeners(w *Window) {
 
 	htmlWindow.Call("addEventListener", "blur", js.FuncOf(func(this js.Value, args []js.Value) interface{} {
 		// fmt.Println("BLUR")
+		w.focused = false
 
 		// Attempt to clear keys
 		for key := range w.keys {
@@ -615,8 +610,6 @@ type Window struct {
 
 	keys []Action
 
-	connectedJoysticks []Joystick
-
 	cursorPosCallback       CursorPosCallback
 	mouseMovementCallback   MouseMovementCallback
 	mouseButtonCallback     MouseButtonCallback
@@ -630,6 +623,7 @@ type Window struct {
 
 	skipAlertOnBrowserClose bool
 	hidden                  bool // Used to track if the window is hidden or visible
+	focused                 bool // Tracks if the page has input focus
 	rafOnce                 sync.Once
 
 	touches js.Value // Hacky mouse-emulation-via-touch.
@@ -649,6 +643,11 @@ func (w *Window) SetSkipWarningOnBrowserClose(value bool) {
 
 func (w *Window) BrowserHidden() bool {
 	return w.hidden
+}
+
+// Returns true if the page has input focus
+func (w *Window) Focused() bool {
+	return w.focused
 }
 
 // goFullscreenIfRequested performs webkitRequestFullscreen if it was scheduled. It is called only from
@@ -724,8 +723,6 @@ func GetPrimaryMonitor() *Monitor {
 }
 
 func PollEvents() error {
-	updateGamepadCache()
-
 	return nil
 }
 
@@ -1524,224 +1521,6 @@ func (w *Window) SetDropCallback(cbfun DropCallback) (previous DropCallback) {
 	// TODO: Handle previous.
 	return nil
 }
-
-type GamepadState struct {
-	Buttons [15]Action
-	Axes    [6]float32
-}
-
-// Notes:
-// - Gamepad Mapping: https://developer.mozilla.org/en-US/docs/Web/API/Gamepad/mapping
-// - Gamepad Mapping: https://w3c.github.io/gamepad/#remapping
-// TODO: Warning: I'm assuming a standard mapping, which is the only option, other than XR which is for VR motion controllers
-var standardButtonMapping = []GamepadButton{
-	0:  ButtonA,
-	1:  ButtonB,
-	2:  ButtonX,
-	3:  ButtonY,
-	4:  ButtonLeftBumper,
-	5:  ButtonRightBumper,
-	6:  -1, // Trigger: -1 indicates no mapping
-	7:  -1, // Trigger: -1 indicates no mapping
-	8:  ButtonBack,
-	9:  ButtonStart,
-	10: ButtonLeftThumb,
-	11: ButtonRightThumb,
-	12: ButtonDpadUp,
-	13: ButtonDpadDown,
-	14: ButtonDpadLeft,
-	15: ButtonDpadRight,
-	16: ButtonGuide,
-}
-
-// Gamepad note: Ideally you'd track ongamepadconnect/disconnect events I think
-
-// If you need a relatively accurate, cached version
-var gamepadCache js.Value
-
-func updateGamepadCache() {
-	// gamepadCache = getGamepads()
-}
-
-// If you need the exact set of gamepads
-func getGamepads() js.Value {
-	// TODO: This has a bug where if the browser blocks access to gamepads API it will crash
-	// defer func() {
-	// 	// Warning: Defer can only set named return parameters
-	// 	if r := recover(); r != nil {
-	// Add an error recovery here
-	// 		err = extractError(r)
-	// 	}
-	// }()
-
-	if navigator.IsNull() || isNilOrUndefined(fnGetGamepads) {
-		return js.Null()
-	}
-	// gamepads := navigator.Call("getGamepads")
-	gamepads := fnGetGamepads.Invoke()
-	return gamepads
-}
-
-// TODO: This could be optimized by tracking ongamepadconnect/disconnect events
-func (w *Window) GetConnectedGamepads() []Joystick {
-	// gamepads := getGamepads()
-	gamepads := gamepadCache
-
-	if isNilOrUndefined(gamepads) {
-		return nil
-	}
-
-	length := gamepads.Length()
-	for i := range length {
-		gp := gamepads.Index(int(i))
-		if isNilOrUndefined(gp) {
-			continue // Skip: gamepad is not plugged in
-		}
-
-		w.connectedJoysticks = append(w.connectedJoysticks, Joystick(i))
-	}
-	return w.connectedJoysticks
-}
-
-func (j Joystick) GetGamepadState() *GamepadState {
-	// gamepads := getGamepads()
-	gamepads := gamepadCache
-
-	if isNilOrUndefined(gamepads) {
-		return nil
-	}
-
-	gp := gamepads.Index(int(j))
-	if isNilOrUndefined(gp) {
-		return nil
-	}
-
-	var state GamepadState
-
-	axes := gp.Get("axes")
-	if isNilOrUndefined(axes) {
-		return nil
-	}
-	buttons := gp.Get("buttons")
-	if isNilOrUndefined(buttons) {
-		return nil
-	}
-
-	// --- Joystick Axes ---
-	axesLength := axes.Length()
-	for i := range axesLength {
-		value := axes.Index(i).Float()
-
-		// Exit early: number of axes in javascript is larger than we support
-		if i >= len(state.Axes) {
-			break
-		}
-
-		state.Axes[i] = float32(value)
-	}
-
-	buttonsLength := buttons.Length()
-
-	// --- Trigger buttons ---
-	if buttonsLength > 7 {
-		leftTrigger := buttons.Index(6).Get("value").Float()           // Left Trigger
-		state.Axes[AxisLeftTrigger] = (2 * float32(leftTrigger)) - 1   // Renormalize from [0, 1] to [-1, 1]
-		rightTrigger := buttons.Index(7).Get("value").Float()          // Right Trigger
-		state.Axes[AxisRightTrigger] = (2 * float32(rightTrigger)) - 1 // Renormalize from [0, 1] to [-1, 1]
-	}
-
-	// --- Normal buttons ---
-
-	for i := range buttonsLength {
-		if i >= len(standardButtonMapping) {
-			break // Exit: There are no more buttons to map too
-		}
-
-		dstButton := standardButtonMapping[i]
-		if dstButton < 0 {
-			continue // Skip: This button has no validmapping
-		}
-
-		buttonObject := buttons.Index(i)
-		pressed := buttonObject.Get("pressed").Bool()
-		// isTouched := buttonObject.Get("touched").Bool()  // TODO: Touched?
-		// value := buttonObject.Get("value").Float()       // TODO: Do triggers
-
-		if pressed {
-			state.Buttons[dstButton] = Press
-		}
-	}
-
-	return &state
-}
-
-//------------------------------------------------------------------------------
-// TODO - everything below here is wrong
-// Use: https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API
-// ------------------------------------------------------------------------------
-// TODO - these are all wrong
-
-type Joystick int
-
-// List all of the joysticks.
-const (
-	Joystick1 = iota
-	Joystick2
-	Joystick3
-	Joystick4
-	Joystick5
-	Joystick6
-	Joystick7
-	Joystick8
-	Joystick9
-	Joystick10
-	Joystick11
-	Joystick12
-	Joystick13
-	Joystick14
-	Joystick15
-	Joystick16
-
-	JoystickLast
-)
-
-type GamepadAxis int
-
-const (
-	AxisLeftX = iota
-	AxisLeftY
-	AxisRightX
-	AxisRightY
-	AxisLeftTrigger
-	AxisRightTrigger
-	AxisLast
-)
-
-type GamepadButton int
-
-// Gamepad button IDs.
-const (
-	ButtonA = iota
-	ButtonB
-	ButtonX
-	ButtonY
-	ButtonLeftBumper
-	ButtonRightBumper
-	ButtonBack
-	ButtonStart
-	ButtonGuide
-	ButtonLeftThumb
-	ButtonRightThumb
-	ButtonDpadUp
-	ButtonDpadRight
-	ButtonDpadDown
-	ButtonDpadLeft
-	ButtonLast
-	ButtonCross
-	ButtonCircle
-	ButtonSquare
-	ButtonTriangle
-)
 
 // TODO: Some of these might be wrong
 var qwertyKeyNameMap map[Key]string = map[Key]string{

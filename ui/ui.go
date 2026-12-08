@@ -154,7 +154,9 @@ type uiGlobals struct {
 	allBounds               []glitch.Rect
 	unionBoundsSet          bool
 	unionBounds             glitch.Rect // A union of all drawn object's bounds
-	mousePos, mouseDownPos  glitch.Vec2
+	mouseDownPos            glitch.Vec2 // Where the pointer was when a DragItem was pressed, to tell a click from a drag
+	pointer                 pointerState
+	nav                     navState
 	graphBuffer             []*graph.Graph
 	currentGraphBufferIndex int
 
@@ -218,6 +220,10 @@ var global = uiGlobals{
 
 	drawDraggedDrawers: true,
 
+	nav: navState{
+		input: DefaultNavInput(),
+	},
+
 	unionBoundsSet: false,
 	allBounds:      make([]glitch.Rect, 0),
 	debug:          false,
@@ -270,6 +276,24 @@ func DragData() any {
 	return global.dragData
 }
 
+// Returns true while a DragItem is being dragged
+func Dragging() bool {
+	return global.dragId != invalidId
+}
+
+// Ends the drag without dropping it anywhere (ie when the player cancels it). No DragSlot reports a drop, and the DragItem stops reporting that it is dragging
+func CancelDrag() {
+	if global.dragId == invalidId {
+		return
+	}
+	if global.activeId == global.dragId {
+		global.activeId = invalidId
+	}
+	global.dragId = invalidId
+	global.dragData = nil
+	global.nav.dragLatched = false
+}
+
 // Moves the cursor of the text input that has the keyboard to the byte index, and clears its selection
 func SetCursorPos(pos int) {
 	global.edit.cursor = pos
@@ -290,8 +314,7 @@ func Clear() {
 	global.mouseCaughtLastFrame = global.mouseCaught
 	global.mouseCaught = false
 
-	mX, mY := MousePosition()
-	global.mousePos = glitch.Vec2{mX, mY}
+	global.updatePointer()
 
 	global.debugMesh.Draw(global.sorter, glitch.Mat4Ident) // TODO: Its a little weird to draw this on the clear. but it should technically work
 	global.debugMesh.Clear()
@@ -382,7 +405,7 @@ func MouseCaptured() bool {
 
 // Note: Hover goes to the topmost layer under the mouse (the lowest layer number, because the sorter draws layer 0 last). Within a layer, the last element drawn wins
 func (g *uiGlobals) trackHoverOnly(id eid, rect glitch.Rect) {
-	if mouseCheck(rect, g.mousePos) {
+	if mouseCheck(rect, g.pointer.pos) {
 		layer := g.sorter.Layer()
 		if layer <= g.lastHoverOnlyLayer {
 			g.lastHoverOnlyId = id
@@ -392,7 +415,8 @@ func (g *uiGlobals) trackHoverOnly(id eid, rect glitch.Rect) {
 }
 
 func (g *uiGlobals) trackHover(id eid, rect glitch.Rect) {
-	if mouseCheck(rect, g.mousePos) {
+	g.nav.addOccluder(id, rect)
+	if mouseCheck(rect, g.pointer.pos) {
 		layer := g.sorter.Layer()
 		if layer <= g.lastHotLayer {
 			g.lastHotId = id
@@ -414,11 +438,11 @@ func (g *uiGlobals) trackScroll(id eid, rect, hoverRect glitch.Rect) (float64, f
 	if g.scrollId != id {
 		return 0, 0
 	}
-	return g.win.MouseScroll()
+	return g.pointer.scroll.X, g.pointer.scroll.Y
 }
 
 func (g *uiGlobals) scrollCandidate(id eid, rect glitch.Rect) {
-	if !mouseCheck(rect, g.mousePos) {
+	if !mouseCheck(rect, g.pointer.pos) {
 		return
 	}
 	layer := g.sorter.Layer()
@@ -462,8 +486,16 @@ func TextSelecting() bool {
 	return global.edit.dragging && global.focusId == global.edit.id
 }
 
-// Returns the mouse position with respect to the group camera
+// Returns the pointer position with respect to the ui camera. This is the mouse, or the nav focus while navigating (See: Navigating)
 func MousePosition() (float64, float64) {
+	if global.nav.active {
+		return global.pointer.pos.X, global.pointer.pos.Y
+	}
+	return mousePosition()
+}
+
+// Returns the mouse position with respect to the ui camera
+func mousePosition() (float64, float64) {
 	// // x, y := g.win.MousePosition()
 	// // worldSpaceMouse := g.camera.Unproject(glitch.Vec3{x, y, 0})
 	// // return worldSpaceMouse[0], worldSpaceMouse[1]

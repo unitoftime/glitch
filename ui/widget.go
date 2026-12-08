@@ -53,21 +53,21 @@ type WidgetResp struct {
 func (resp *WidgetResp) clickable(id eid) {
 	if global.activeId == id {
 		resp.Held = true
-		if !global.win.Pressed(glitch.MouseButtonLeft) {
+		if !global.pointer.down[PointerPrimary] {
 			global.activeId = invalidId
 			if global.hotId == id {
 				resp.Released = true
 			}
 		}
 	} else if global.hotId == id {
-		if global.win.JustPressed(glitch.MouseButtonLeft) {
+		if global.pointer.pressed[PointerPrimary] {
 			resp.Pressed = true
 			global.activeId = id // TODO: should maybe do tmpActiveId and flip it so that the interaction ordering works?
 		}
 	}
 
 	if global.activeId == id {
-		if global.win.Repeated(glitch.MouseButtonLeft) {
+		if global.pointer.repeated[PointerPrimary] {
 			resp.Repeated = true
 			global.activeId = id // TODO: should maybe do tmpActiveId and flip it so that the interaction ordering works?
 		}
@@ -101,7 +101,7 @@ func (resp *WidgetResp) smoothDrag(rect *glitch.Rect, bounds glitch.Rect, step g
 	if resp.Held {
 		halfWidth := rect.W() / 2.0
 		halfHeight := rect.H() / 2.0
-		pos := global.mousePos
+		pos := global.pointer.pos
 		// snap based on step
 		// Note: - 0.5 because we draw based on the center point of the slider
 		// TODO: There's a bug where it seems to be 1px off the snap point in some cases.
@@ -126,14 +126,14 @@ func (resp *WidgetResp) smoothDrag(rect *glitch.Rect, bounds glitch.Rect, step g
 func (resp *WidgetResp) focusOnClick(id eid) bool {
 	ret := false
 	if global.focusId == id {
-		if global.win.JustPressed(glitch.MouseButtonLeft) {
+		if global.pointer.pressed[PointerPrimary] {
 			if global.lastHotId != id {
 				// If we are focused, but not hot this frame and we click, then the user has clicked off the input field
 				global.focusId = invalidId
 			}
 		}
 	} else if global.hotId == id {
-		if global.win.JustPressed(glitch.MouseButtonLeft) {
+		if global.pointer.pressed[PointerPrimary] {
 			ret = true
 			global.focusId = id
 		}
@@ -154,7 +154,7 @@ func doWidget(id eid, text string, mask widgetMask, style Style, rect glitch.Rec
 	// // -- DragY --
 	// if mask.Get(wmDragY) {
 	// 	if resp.held {
-	// 		rect = rect.WithCenter(glitch.Vec2{rect.Center().X, global.mousePos.Y})
+	// 		rect = rect.WithCenter(glitch.Vec2{rect.Center().X, global.pointer.pos.Y})
 	// 	}
 	// }
 
@@ -162,7 +162,7 @@ func doWidget(id eid, text string, mask widgetMask, style Style, rect glitch.Rec
 	if mask.Get(wmDropSlot) {
 		if global.hotId == id {
 			// if global.win.JustReleased(glitch.MouseButtonLeft) {
-			if !global.win.Pressed(glitch.MouseButtonLeft) {
+			if !global.pointer.down[PointerPrimary] {
 				// Note: Only an actual drag can be dropped, not any active element (eg a focused text input or a held button)
 				if global.dragId != invalidId {
 					global.stopDragging = true
@@ -185,21 +185,21 @@ func doWidget(id eid, text string, mask widgetMask, style Style, rect glitch.Rec
 			// TODO: Do I need this?
 			// global.mouseCaught = true // Because we are actively dragging, the mouse should be captured
 
-			if !global.win.Pressed(glitch.MouseButtonLeft) {
+			if !global.pointer.down[PointerPrimary] {
 				// Indicates that we want to stop dragging at the end of the frame
 				global.stopDragging = true
 			}
 
 		} else if global.downId == id {
 			// buttonHover = true
-			if global.mousePos.Sub(global.mouseDownPos).Len() > 5.0 { // TODO - arbitrary
+			if global.pointer.pos.Sub(global.mouseDownPos).Len() > itemDragThreshold {
 				// fmt.Println("Drag:", elem)
 				global.activeId = id
 				global.dragId = id
 				global.dragSeen = true
 				global.downId = invalidId
 				// } else if global.win.JustReleased(glitch.MouseButtonLeft) {
-			} else if !global.win.Pressed(glitch.MouseButtonLeft) {
+			} else if !global.pointer.down[PointerPrimary] {
 				// fmt.Println("Click:", elem)
 				resp.Released = true // buttonClick = true
 				global.downId = invalidId
@@ -212,10 +212,10 @@ func doWidget(id eid, text string, mask widgetMask, style Style, rect glitch.Rec
 			// }
 
 			// buttonHover = true
-			if global.win.JustPressed(glitch.MouseButtonLeft) {
+			if global.pointer.pressed[PointerPrimary] {
 				// fmt.Println("Down:", elem)
 				global.downId = id
-				global.mouseDownPos = global.mousePos
+				global.mouseDownPos = global.pointer.pos
 			}
 		}
 	}
@@ -224,6 +224,9 @@ func doWidget(id eid, text string, mask widgetMask, style Style, rect glitch.Rec
 	if !resp.Dragging { // Note: You cant hover an item that you are dragging
 		if mask.Get(wmHoverable) {
 			resp.hoverable(id, rect)
+			if mask.Get(wmClickable | wmDragItem | wmDropSlot) {
+				global.nav.addCandidate(id, rect)
+			}
 		}
 	} else {
 		// Because we are draging we want to mark the mouse as captured
@@ -232,7 +235,7 @@ func doWidget(id eid, text string, mask widgetMask, style Style, rect glitch.Rec
 
 	if resp.Dragging {
 		if global.drawDraggedDrawers {
-			rect = rect.WithCenter(global.mousePos)
+			rect = rect.WithCenter(global.pointer.pos)
 			lastLayer := global.sorter.Layer()
 			global.sorter.SetLayer(global.dragItemLayer)
 			defer global.sorter.SetLayer(lastLayer)
@@ -436,22 +439,26 @@ func smoothDragButtonId(id eid, text string, rect *glitch.Rect, bounds glitch.Re
 	return resp.Held
 }
 
+// Returns true while the pointer is over the rect. It doesn't block clicks (See: HoveredNoBlock), so it suits things like tooltips
 func Hovered(label string, rect glitch.Rect) bool {
-	// return mouseCheck(rect, global.mousePos)
-	// label := "##__h"
+	return hovered(getId(label), rect)
+}
 
+// Like Hovered, but the nav can also focus the rect. For elements that only show something when hovered (ie a stat's tooltip), so that they can be reached without a mouse
+func HoveredNav(label string, rect glitch.Rect) bool {
 	id := getId(label)
+	global.nav.addCandidate(id, rect)
+	return hovered(id, rect)
+}
 
+func hovered(id eid, rect glitch.Rect) bool {
 	resp := WidgetResp{}
 	resp.hoverOnly(id, rect)
-
-	isHovering := global.hoverOnlyId == id
-
-	return isHovering
+	return global.hoverOnlyId == id
 }
 
 func HoveredNoBlock(rect glitch.Rect) bool {
-	return mouseCheck(rect, global.mousePos)
+	return mouseCheck(rect, global.pointer.pos)
 }
 
 // func Text(label string, rect glitch.Rect) glitch.Rect {
@@ -669,6 +676,10 @@ func (s SliderStyle) ScrollbarReverse(idx *int, total int, rect, hoverRect glitc
 }
 
 func (s SliderStyle) Vertical(val *float64, min, max, step float64, rect, hoverRect glitch.Rect) {
+	// Note: The scrollbar isn't navigable, because navigating past the end of a list scrolls it
+	global.nav.skip++
+	defer func() { global.nav.skip-- }()
+
 	square := rect.SubSquare()
 
 	buttonTop := rect.CutTop(square.H())
@@ -766,7 +777,10 @@ func SliderH(val *float64, min, max, step float64, rect, hoverRect glitch.Rect) 
 	ratio, floatStep := sliderTrack(*val, min, max, step, width)
 
 	xPos := (ratio * width) + rect.Min.X + (square.W() / 2)
+	// Note: Only the arrow buttons are navigable. The nav can't drag the handle, and pressing the track would jump the value to its middle
+	global.nav.skip++
 	trackResp := clickablePanel("##hscrollbarbg", rect, gStyle.ScrollbarBg)
+	global.nav.skip--
 
 	draggerRect := square.WithCenter(glitch.Vec2{xPos, rect.Center().Y})
 	draggerId := getId("##hscrollbarfg")
@@ -810,14 +824,14 @@ func scrollZone(val *float64, min, max, step float64, rect glm.Rect) {
 
 // Returns the cursor rect and the anchor vector for the tooltip
 func DefaultTooltipMount() (glm.Rect, glm.Vec2) {
-	quadrant := Bounds().Center().Sub(global.mousePos).Norm()
+	quadrant := Bounds().Center().Sub(global.pointer.pos).Norm()
 	var movement glitch.Vec2
 	if quadrant.X < 0 {
 		movement.X = 1
 	} else {
 		movement.X = 0
 	}
-	cursorRect := glm.R(0, 0, 0, 0).WithCenter(global.mousePos)
+	cursorRect := glm.R(0, 0, 0, 0).WithCenter(global.pointer.pos)
 	return cursorRect, movement
 }
 
@@ -846,7 +860,7 @@ func TooltipExt(label string, rect glitch.Rect, style Style) {
 		return // Exit early if not hovered
 	}
 
-	quadrant := Bounds().Center().Sub(global.mousePos).Norm()
+	quadrant := Bounds().Center().Sub(global.pointer.pos).Norm()
 
 	var movement glitch.Vec2
 	if quadrant.X < 0 {
@@ -862,7 +876,7 @@ func TooltipExt(label string, rect glitch.Rect, style Style) {
 	// 	movement.Y = 0
 	// }
 
-	cursorRect := glm.R(0, 0, 0, 0).WithCenter(global.mousePos)
+	cursorRect := glm.R(0, 0, 0, 0).WithCenter(global.pointer.pos)
 	// style.Text = style.Text.Anchor(movement.Scaled(-1)).Pivot(glitch.Vec2{0.5, 0.5})
 	tmpTextStyle := style.Text.Anchor(movement)
 

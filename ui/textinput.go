@@ -278,19 +278,18 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig) string {
 
 // Applies this frame's mouse to the cursor: a click puts it where it lands, a drag selects, shift extends the selection, and a double click selects a word
 func (e *textEdit) handleMouse(str string, hot bool, layout *textLayout) {
-	win := global.win
-	if hot && win.JustPressed(glitch.MouseButtonLeft) {
-		idx := layout.indexAt(str, global.mousePos.X)
+	if hot && global.pointer.pressed[PointerPrimary] {
+		idx := layout.indexAt(str, global.pointer.pos.X)
 		e.dragging = pressSelection(str, idx, &e.anchor, &e.cursor, &e.clicks)
 		e.lastKind = editNone
 		e.touch()
 	}
 
 	if e.dragging {
-		if !win.Pressed(glitch.MouseButtonLeft) {
+		if !global.pointer.down[PointerPrimary] {
 			e.dragging = false
 		} else {
-			e.moveTo(layout.indexAt(str, global.mousePos.X), true)
+			e.moveTo(layout.indexAt(str, global.pointer.pos.X), true)
 			global.mouseCaught = true // Note: The drag keeps the mouse even after it leaves the input, so it isn't also an attack
 		}
 	}
@@ -410,6 +409,7 @@ func (l *textLayout) drawLine(str string, x float64, t TextStyle) {
 func textInputId(id eid, str *string, rect glitch.Rect, style Style, config TextInputConfig, cursor SpriteStyle, cursorWidth float64) {
 	resp := WidgetResp{}
 	resp.hoverable(id, rect)
+	global.nav.addCandidate(id, rect)
 	justFocused := resp.focusOnClick(id)
 
 	// Note: Always left aligned, so that the cursor and the selection line up with the text, and an empty input has its cursor at the start

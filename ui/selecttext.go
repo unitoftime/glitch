@@ -117,14 +117,14 @@ func (s *TextSelection) Dragging() bool {
 // Applies the mouse to the selection of the placed text. pressed is set on the frame that a left press lands on the text: it puts the selection there, or extends it with shift, or selects a word on a double click. Then dragging selects until the button is released
 func (s *TextSelection) Update(str string, placed *PlacedText, pressed bool) {
 	if pressed {
-		idx := placed.IndexAt(global.mousePos)
+		idx := placed.IndexAt(global.pointer.pos)
 		s.dragging = pressSelection(str, idx, &s.Anchor, &s.Cursor, &s.clicks)
 	}
 	if s.dragging {
-		if !global.win.Pressed(glitch.MouseButtonLeft) {
+		if !global.pointer.down[PointerPrimary] {
 			s.dragging = false
 		} else {
-			s.Cursor = placed.IndexAt(global.mousePos)
+			s.Cursor = placed.IndexAt(global.pointer.pos)
 			global.mouseCaught = true // Note: The drag keeps the mouse even after it leaves the text, so it isn't also an attack
 		}
 	}

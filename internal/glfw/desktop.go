@@ -19,7 +19,12 @@ var contextWatcher ContextWatcher
 // It should be provided by the GL bindings you are using, so you can do glfw.Init(gl.ContextWatcher).
 func Init(cw ContextWatcher) error {
 	contextWatcher = cw
-	return glfw.Init()
+	err := glfw.Init()
+	if err != nil {
+		return err
+	}
+	initGamepads()
+	return nil
 }
 
 func Terminate() {
@@ -42,8 +47,7 @@ func CreateWindow(width, height int, title string, monitor *Monitor, share *Wind
 	}
 
 	window := &Window{
-		Window:             w,
-		connectedJoysticks: make([]Joystick, 0, 16),
+		Window: w,
 	}
 
 	return window, err
@@ -77,8 +81,11 @@ type winRect struct {
 
 type Window struct {
 	*glfw.Window
+}
 
-	connectedJoysticks []Joystick
+// Returns true if the window has input focus
+func (w *Window) Focused() bool {
+	return w.Window.GetAttrib(glfw.Focused) == glfw.True
 }
 
 func (w *Window) GetContentScale() (float32, float32) {
@@ -214,20 +221,6 @@ func (w *Window) SetFramebufferSizeCallback(cbfun FramebufferSizeCallback) (prev
 	// TODO: Handle previous.
 	return nil
 }
-
-// Note: This works, but wasn't needed immediately
-// type JoystickCallback func(joy Joystick, event PeripheralEvent)
-
-// func (w *Window) SetJoystickCallback(cbfun JoystickCallback) JoystickCallback {
-// 	wrappedCbfun := func(joy glfw.Joystick, event glfw.PeripheralEvent) {
-// 		cbfun(Joystick(joy), PeripheralEvent(event))
-// 	}
-
-// 	glfw.SetJoystickCallback(wrappedCbfun)
-
-// 	// TODO: Handle previous.
-// 	return nil
-// }
 
 // Always returns false because we aren't in a browser
 func (w *Window) BrowserHidden() bool {
@@ -409,68 +402,6 @@ type PeripheralEvent glfw.PeripheralEvent
 const (
 	Connected    PeripheralEvent = PeripheralEvent(glfw.Connected)
 	Disconnected PeripheralEvent = PeripheralEvent(glfw.Disconnected)
-)
-
-type Joystick int
-
-// List all of the joysticks.
-const (
-	Joystick1  = Joystick(glfw.Joystick1)
-	Joystick2  = Joystick(glfw.Joystick2)
-	Joystick3  = Joystick(glfw.Joystick3)
-	Joystick4  = Joystick(glfw.Joystick4)
-	Joystick5  = Joystick(glfw.Joystick5)
-	Joystick6  = Joystick(glfw.Joystick6)
-	Joystick7  = Joystick(glfw.Joystick7)
-	Joystick8  = Joystick(glfw.Joystick8)
-	Joystick9  = Joystick(glfw.Joystick9)
-	Joystick10 = Joystick(glfw.Joystick10)
-	Joystick11 = Joystick(glfw.Joystick11)
-	Joystick12 = Joystick(glfw.Joystick12)
-	Joystick13 = Joystick(glfw.Joystick13)
-	Joystick14 = Joystick(glfw.Joystick14)
-	Joystick15 = Joystick(glfw.Joystick15)
-	Joystick16 = Joystick(glfw.Joystick16)
-
-	JoystickLast = Joystick(glfw.JoystickLast)
-)
-
-type GamepadAxis int
-
-const (
-	AxisLeftX        = GamepadAxis(glfw.AxisLeftX)
-	AxisLeftY        = GamepadAxis(glfw.AxisLeftY)
-	AxisRightX       = GamepadAxis(glfw.AxisRightX)
-	AxisRightY       = GamepadAxis(glfw.AxisRightY)
-	AxisLeftTrigger  = GamepadAxis(glfw.AxisLeftTrigger)
-	AxisRightTrigger = GamepadAxis(glfw.AxisRightTrigger)
-	AxisLast         = GamepadAxis(glfw.AxisLast)
-)
-
-type GamepadButton int
-
-// Gamepad button IDs.
-const (
-	ButtonA           = GamepadButton(glfw.ButtonA)
-	ButtonB           = GamepadButton(glfw.ButtonB)
-	ButtonX           = GamepadButton(glfw.ButtonX)
-	ButtonY           = GamepadButton(glfw.ButtonY)
-	ButtonLeftBumper  = GamepadButton(glfw.ButtonLeftBumper)
-	ButtonRightBumper = GamepadButton(glfw.ButtonRightBumper)
-	ButtonBack        = GamepadButton(glfw.ButtonBack)
-	ButtonStart       = GamepadButton(glfw.ButtonStart)
-	ButtonGuide       = GamepadButton(glfw.ButtonGuide)
-	ButtonLeftThumb   = GamepadButton(glfw.ButtonLeftThumb)
-	ButtonRightThumb  = GamepadButton(glfw.ButtonRightThumb)
-	ButtonDpadUp      = GamepadButton(glfw.ButtonDpadUp)
-	ButtonDpadRight   = GamepadButton(glfw.ButtonDpadRight)
-	ButtonDpadDown    = GamepadButton(glfw.ButtonDpadDown)
-	ButtonDpadLeft    = GamepadButton(glfw.ButtonDpadLeft)
-	ButtonLast        = GamepadButton(glfw.ButtonLast)
-	ButtonCross       = GamepadButton(glfw.ButtonCross)
-	ButtonCircle      = GamepadButton(glfw.ButtonCircle)
-	ButtonSquare      = GamepadButton(glfw.ButtonSquare)
-	ButtonTriangle    = GamepadButton(glfw.ButtonTriangle)
 )
 
 // type MouseButton glfw.MouseButton
@@ -767,50 +698,6 @@ func (w *Window) GetAttrib(attrib Hint) int {
 func WaitEventsTimeout(timeout float64) {
 	glfw.WaitEventsTimeout(timeout)
 }
-
-func (j Joystick) GetName() string {
-	return glfw.Joystick(j).GetName()
-}
-
-func (j Joystick) GetButtons() []Action {
-	return glfw.Joystick(j).GetButtons()
-}
-
-func (j Joystick) GetAxes() []float32 {
-	return glfw.Joystick(j).GetAxes()
-}
-
-func (j Joystick) Present() bool {
-	return glfw.Joystick(j).Present()
-}
-
-func (j Joystick) IsGamepad() bool {
-	return glfw.Joystick(j).IsGamepad()
-}
-
-func (j Joystick) GetGamepadState() *GamepadState {
-	gamepadState := glfw.Joystick(j).GetGamepadState()
-	if gamepadState == nil {
-		return nil
-	}
-	state := GamepadState(*gamepadState)
-	return &state
-}
-
-func (w *Window) GetConnectedGamepads() []Joystick {
-	w.connectedJoysticks = w.connectedJoysticks[:0]
-	for j := Joystick1; j <= JoystickLast; j++ {
-		if !j.IsGamepad() {
-			continue // Skip: not a gamepad or is not present
-		}
-
-		w.connectedJoysticks = append(w.connectedJoysticks, j)
-	}
-	return w.connectedJoysticks
-
-}
-
-type GamepadState glfw.GamepadState
 
 func GetMonitors() []*Monitor {
 	monitors := make([]*Monitor, 0)

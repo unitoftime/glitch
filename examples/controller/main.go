@@ -50,14 +50,12 @@ func run() {
 			win.Close()
 		}
 
-		primaryGamepad := win.GetPrimaryGamepad()
-		for b := glitch.ButtonFirst; b <= glitch.ButtonLast; b++ {
-			if win.GetGamepadJustPressed(primaryGamepad, b) {
-				fmt.Println("Just Pressed:", b)
+		for k := glitch.GamepadFirst; k <= glitch.GamepadLast; k++ {
+			if win.JustPressed(k) {
+				fmt.Println("Just Pressed:", glitch.GamepadKeyDescription(k, win.GamepadKind()))
 			}
-
-			if win.GetGamepadPressed(primaryGamepad, b) {
-				fmt.Println("Pressed:", b)
+			if win.JustReleased(k) {
+				fmt.Println("Just Released:", glitch.GamepadKeyDescription(k, win.GamepadKind()))
 			}
 		}
 
@@ -72,47 +70,31 @@ func run() {
 
 		center := win.Bounds().Center()
 
+		// Sticks
 		{
-			leftX := win.GetGamepadAxis(primaryGamepad, glitch.AxisLeftX)
-			leftY := -win.GetGamepadAxis(primaryGamepad, glitch.AxisLeftY)
-
-			axisLeft := glm.Vec2{leftX, leftY}.Scaled(100)
-
 			mat := glitch.Mat4Ident
 			mat.Translate(center.X-200, center.Y, 0)
-			mat.Translate(axisLeft.X, axisLeft.Y, 0)
+			stick := win.GamepadStick(glitch.StickLeft).Scaled(100)
+			mat.Translate(stick.X, stick.Y, 0)
 			sprite.Draw(win, mat)
 		}
-
 		{
-			rightX := win.GetGamepadAxis(primaryGamepad, glitch.AxisRightX)
-			rightY := -win.GetGamepadAxis(primaryGamepad, glitch.AxisRightY)
-
-			axisRight := glm.Vec2{rightX, rightY}.Scaled(100)
-
 			mat := glitch.Mat4Ident
 			mat.Translate(center.X+200, center.Y, 0)
-			mat.Translate(axisRight.X, axisRight.Y, 0)
+			stick := win.GamepadStick(glitch.StickRight).Scaled(100)
+			mat.Translate(stick.X, stick.Y, 0)
 			sprite.Draw(win, mat)
 		}
 
-		// Left Trigger
+		// Triggers
 		{
-			leftTrigger := win.GetGamepadAxis(primaryGamepad, glitch.AxisLeftTrigger)
-
 			mat := glitch.Mat4Ident
-			mat.Translate(center.X-400, center.Y, 0)
-			mat.Translate(0, leftTrigger*100, 0)
+			mat.Translate(center.X-400, center.Y+win.GamepadTrigger(glitch.TriggerLeft)*100, 0)
 			sprite.Draw(win, mat)
 		}
-
-		// Right Trigger
 		{
-			rightTrigger := win.GetGamepadAxis(primaryGamepad, glitch.AxisRightTrigger)
-
 			mat := glitch.Mat4Ident
-			mat.Translate(center.X+400, center.Y, 0)
-			mat.Translate(0, rightTrigger*100, 0)
+			mat.Translate(center.X+400, center.Y+win.GamepadTrigger(glitch.TriggerRight)*100, 0)
 			sprite.Draw(win, mat)
 		}
 

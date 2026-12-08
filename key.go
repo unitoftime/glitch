@@ -177,7 +177,11 @@ func isMouseKey(k Key) bool {
 		k == MouseButtonMiddle
 }
 
+// Note: Returns "" for gamepad buttons, see GamepadKeyDescription
 func GetKeyName(k Key) string {
+	if isGamepadKey(k) {
+		return ""
+	}
 	// From GLFW Docs:
 	// GetKeyName returns the localized name of the specified printable key.
 	// If the key is glfw.KeyUnknown, the scancode is used, otherwise the scancode is ignored.
@@ -188,6 +192,9 @@ func GetKeyName(k Key) string {
 // For text-keys, we return the upper case version of the key. For non-text we return a text string of the key. This may fall back to QWERTY keyboard layout in some cases
 // Returns "Unknown" if we don't have a description for that key
 func GetKeyDescription(k Key) string {
+	if isGamepadKey(k) {
+		return GamepadKeyDescription(k, GamepadKindGeneric)
+	}
 	if !isMouseKey(k) {
 		keyName := GetKeyName(k)
 		if strings.TrimSpace(keyName) != "" {
