@@ -716,10 +716,12 @@ func (s SliderStyle) Vertical(val *float64, min, max, step float64, rect, hoverR
 		*val += step
 	}
 
-	_, scrollY := global.trackScroll(getId("##vscrollwheel"), rect, hoverRect)
+	wheelId := getId("##vscrollwheel")
+	_, scrollY := global.trackScroll(wheelId, rect, hoverRect)
 	*val -= (scrollY * step)
 
 	*val = clamp(min, max, *val)
+	global.nav.addScrollRegion(wheelId, hoverRect, *val > min, *val < max)
 }
 
 func SliderV(val *float64, min, max, step float64, rect, hoverRect glitch.Rect) {
@@ -767,20 +769,23 @@ func SliderV(val *float64, min, max, step float64, rect, hoverRect glitch.Rect) 
 }
 
 func SliderH(val *float64, min, max, step float64, rect, hoverRect glitch.Rect) bool {
+	oldVal := *val
+
+	// Note: The whole slider is one nav element, which Accept edits, stepping the value with Left and Right. Its parts aren't navigable: the nav can't drag the handle, and pressing the track would jump the value to its middle
+	*val = clamp(min, max, *val+step*float64(NavAdjust("##hslider", rect)))
+	global.nav.skip++
+	defer func() { global.nav.skip-- }()
+
 	square := rect.SubSquare()
 
 	buttonLeft := rect.CutLeft(square.W())
 	buttonRight := rect.CutRight(square.W())
 
-	oldVal := *val
 	width := rect.W() - square.W()
 	ratio, floatStep := sliderTrack(*val, min, max, step, width)
 
 	xPos := (ratio * width) + rect.Min.X + (square.W() / 2)
-	// Note: Only the arrow buttons are navigable. The nav can't drag the handle, and pressing the track would jump the value to its middle
-	global.nav.skip++
 	trackResp := clickablePanel("##hscrollbarbg", rect, gStyle.ScrollbarBg)
-	global.nav.skip--
 
 	draggerRect := square.WithCenter(glitch.Vec2{xPos, rect.Center().Y})
 	draggerId := getId("##hscrollbarfg")
@@ -814,25 +819,32 @@ func SliderH(val *float64, min, max, step float64, rect, hoverRect glitch.Rect) 
 }
 
 func scrollZone(val *float64, min, max, step float64, rect glm.Rect) {
-	_, scrollY := global.trackScroll(getId("##scrollzone"), rect, rect)
+	id := getId("##scrollzone")
+	_, scrollY := global.trackScroll(id, rect, rect)
 	*val -= (scrollY * step)
 
 	*val = clamp(min, max, *val)
+	global.nav.addScrollRegion(id, rect, *val > min, *val < max)
 }
 
 // Note: The text input lives in textinput.go
 
-// Returns the cursor rect and the anchor vector for the tooltip
-func DefaultTooltipMount() (glm.Rect, glm.Vec2) {
-	quadrant := Bounds().Center().Sub(global.pointer.pos).Norm()
-	var movement glitch.Vec2
-	if quadrant.X < 0 {
-		movement.X = 1
-	} else {
-		movement.X = 0
+// Returns where to put a tooltip: its pivot (ie its bottom right corner) goes on the point, so that it opens toward the middle of the screen. It opens upward, or toward the vertical middle if vertical is set
+// With the mouse, the point is the pointer. While navigating, it's the corner of the focused element that faces the way the tooltip opens, so that the tooltip doesn't cover the element
+func TooltipMount(vertical bool) (point, pivot glitch.Vec2) {
+	point = global.pointer.pos
+	towardMiddle := Bounds().Center().Sub(point)
+	if towardMiddle.X < 0 {
+		pivot.X = 1
 	}
-	cursorRect := glm.R(0, 0, 0, 0).WithCenter(global.pointer.pos)
-	return cursorRect, movement
+	if vertical && towardMiddle.Y < 0 {
+		pivot.Y = 1
+	}
+
+	if rect, ok := NavFocusRect(); ok {
+		point = glitch.Vec2{rect.Min.X + (1-pivot.X)*rect.W(), rect.Min.Y + (1-pivot.Y)*rect.H()}
+	}
+	return point, pivot
 }
 
 func Tooltip(label string, rect glitch.Rect) {
@@ -860,23 +872,9 @@ func TooltipExt(label string, rect glitch.Rect, style Style) {
 		return // Exit early if not hovered
 	}
 
-	quadrant := Bounds().Center().Sub(global.pointer.pos).Norm()
-
-	var movement glitch.Vec2
-	if quadrant.X < 0 {
-		movement.X = 1
-	} else {
-		movement.X = 0
-	}
-
-	// TODO: Maybe make this configurable? I removed the Y flip because most tooltips are just single lines, and the cursor ends up blocking the text if we anchor below
-	// if quadrant.Y < 0 {
-	// 	movement.Y = 1
-	// } else {
-	// 	movement.Y = 0
-	// }
-
-	cursorRect := glm.R(0, 0, 0, 0).WithCenter(global.pointer.pos)
+	// Note: Not vertical, because most tooltips are just single lines, and the cursor ends up blocking the text if we anchor below
+	point, movement := TooltipMount(false)
+	cursorRect := glm.R(0, 0, 0, 0).WithCenter(point)
 	// style.Text = style.Text.Anchor(movement.Scaled(-1)).Pivot(glitch.Vec2{0.5, 0.5})
 	tmpTextStyle := style.Text.Anchor(movement)
 

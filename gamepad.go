@@ -1,6 +1,8 @@
 package glitch
 
 import (
+	"math"
+
 	"github.com/unitoftime/glitch/internal/glfw"
 	"github.com/unitoftime/glitch/internal/mainthread"
 )
@@ -60,7 +62,8 @@ const _ = uint(gamepadKeyBase - KeyLast - 1)
 
 const gamepadKeyCount = int(GamepadLast-GamepadFirst) + 1
 
-func isGamepadKey(k Key) bool {
+// Returns true if the key is one of the gamepad's (a button, a trigger or a stick direction)
+func IsGamepadKey(k Key) bool {
 	return k >= GamepadFirst && k <= GamepadLast
 }
 
@@ -118,9 +121,18 @@ const (
 	analogPressThreshold   = 0.5
 	analogReleaseThreshold = 0.35
 
-	// How far (in pixels) the mouse must move in a frame to count as using the mouse. So that a bumped desk doesn't switch the LastInputDevice
-	mouseMoveThreshold = 2.0
+	// How far (in pixels) the mouse must travel since the gamepad was last used to count as using the mouse. Added up over frames, so that a slow move counts, while a bumped desk doesn't switch the LastInputDevice
+	mouseTravelThreshold = 8.0
+
+	// How far (in radians) past the diagonal a stick must turn before its held direction key lets go (See: updateStickDirections)
+	stickDirectionHysteresis = 10 * math.Pi / 180
 )
+
+// A held stick direction stays pressed while the push's sideways part is at most this many times its part along the direction
+var stickDirectionKeepSlope = math.Tan(math.Pi/4 + stickDirectionHysteresis)
+
+// The directions of a stick's keys, in the order of the keys: Up, Down, Left, Right
+var stickDirections = [4]Vec2{{0, 1}, {0, -1}, {-1, 0}, {1, 0}}
 
 // The merged state of every connected gamepad
 type gamepadInput struct {
@@ -180,14 +192,6 @@ func (g *gamepadInput) update() bool {
 	}{
 		{GamepadLeftTrigger, g.triggers[TriggerLeft]},
 		{GamepadRightTrigger, g.triggers[TriggerRight]},
-		{GamepadLeftStickUp, g.sticks[StickLeft].Y},
-		{GamepadLeftStickDown, -g.sticks[StickLeft].Y},
-		{GamepadLeftStickLeft, -g.sticks[StickLeft].X},
-		{GamepadLeftStickRight, g.sticks[StickLeft].X},
-		{GamepadRightStickUp, g.sticks[StickRight].Y},
-		{GamepadRightStickDown, -g.sticks[StickRight].Y},
-		{GamepadRightStickLeft, -g.sticks[StickRight].X},
-		{GamepadRightStickRight, g.sticks[StickRight].X},
 	}
 	for _, a := range analogs {
 		i := a.key - GamepadFirst
@@ -197,6 +201,8 @@ func (g *gamepadInput) update() bool {
 			g.down[i] = a.value > analogPressThreshold
 		}
 	}
+	g.updateStickDirections(StickLeft, GamepadLeftStickUp)
+	g.updateStickDirections(StickRight, GamepadRightStickUp)
 
 	used := false
 	for i := range g.down {
@@ -206,6 +212,38 @@ func (g *gamepadInput) update() bool {
 		used = used || (g.sticks[s] != Vec2{} && lastSticks[s] == Vec2{})
 	}
 	return used
+}
+
+// Sets the stick's direction keys (first is its Up key), which are four way exclusive, so that a diagonal push presses one direction rather than two
+// The direction nearest the push is pressed, and it stays pressed until the push turns stickDirectionHysteresis past the diagonal, so that a push near the diagonal doesn't flicker between them
+// Note: The push along the direction must also pass the analog thresholds, like a trigger's
+func (g *gamepadInput) updateStickDirections(stick GamepadStick, first Key) {
+	v := g.sticks[stick]
+	base := int(first - GamepadFirst)
+
+	pick := -1
+	for d, u := range stickDirections {
+		if !g.lastDown[base+d] {
+			continue
+		}
+		along := v.Dot(u)
+		sideways := math.Abs(v.Dot(Vec2{-u.Y, u.X}))
+		if along > analogReleaseThreshold && sideways <= along*stickDirectionKeepSlope {
+			pick = d
+		}
+	}
+	if pick < 0 {
+		best := analogPressThreshold
+		for d, u := range stickDirections {
+			if along := v.Dot(u); along > best {
+				pick, best = d, along
+			}
+		}
+	}
+
+	for d := range stickDirections {
+		g.down[base+d] = d == pick
+	}
 }
 
 // Merges this frame's gamepads, sets the gamepad buttons that were just pressed and released, and tracks the LastInputDevice
@@ -218,14 +256,24 @@ func (w *Window) updateGamepad() {
 		w.input.justReleased[key] = !w.gamepad.down[i] && w.gamepad.lastDown[i]
 	}
 
-	mouseMoved := w.mousePosition.DistSq(w.lastMousePosition) > mouseMoveThreshold*mouseMoveThreshold
+	moved := w.mousePosition.Dist(w.lastMousePosition)
 	w.lastMousePosition = w.mousePosition
-	if w.input.keyboardMouseUsed || mouseMoved {
+	w.mouseTravel += moved
+	clicked := w.input.justPressed[MouseButtonLeft] || w.input.justPressed[MouseButtonRight] || w.input.justPressed[MouseButtonMiddle]
+	w.mouseUsed = clicked || (moved > 0 && w.mouseTravel > mouseTravelThreshold)
+
+	if w.input.keyboardMouseUsed || w.mouseUsed {
 		w.lastInputDevice = InputKeyboardMouse
 	}
 	if gamepadUsed {
 		w.lastInputDevice = InputGamepad
+		w.mouseTravel = 0
 	}
+}
+
+// Returns true if the mouse was used this frame: one of its buttons was pressed, or it moved, having traveled far enough since the gamepad was last used (See: LastInputDevice)
+func (w *Window) MouseUsed() bool {
+	return w.mouseUsed
 }
 
 // Zeroes a stick inside the deadzone, and rescales the rest so that it still ramps smoothly from 0 to 1
@@ -283,7 +331,7 @@ func (w *Window) UpdateGamepadMappings(mappings string) bool {
 // Returns "" if the key isn't a gamepad button
 // Note: Nintendo labels its face buttons in mirrored positions, so GamepadA (the bottom button) is labeled "B" there
 func GamepadKeyDescription(k Key, kind GamepadKind) string {
-	if !isGamepadKey(k) {
+	if !IsGamepadKey(k) {
 		return ""
 	}
 	i := k - GamepadFirst

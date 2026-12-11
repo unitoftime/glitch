@@ -56,6 +56,14 @@ return function(buf, max) {
 	return n;
 };`
 
+// Returns the number of gamepads that are already connected
+const gamepadCountSource = `
+try {
+	let n = 0;
+	for (const gp of navigator.getGamepads()) if (gp && gp.connected) n++;
+	return n;
+} catch (e) { return 0; }`
+
 func initGamepads() {
 	// Note: The gamepad API is only available in secure contexts (https or localhost)
 	if isNilOrUndefined(navigator) || isNilOrUndefined(navigator.Get("getGamepads")) {
@@ -67,6 +75,9 @@ func initGamepads() {
 	buf := js.Global().Get("Float32Array").New(MaxGamepads * gamepadStride)
 	gamepads.poll = poll.Call("bind", js.Null(), buf, MaxGamepads)
 	gamepads.bytes = js.Global().Get("Uint8Array").New(buf.Get("buffer"))
+
+	// Note: A gamepad that connected before this ran (ie a button pressed while the game was loading) already fired its event, so it is counted here
+	gamepads.connected = js.Global().Get("Function").New(gamepadCountSource).Invoke().Int()
 
 	// Note: Browsers only expose a gamepad after one of its buttons is pressed while the page has focus, and that is when gamepadconnected fires
 	htmlWindow.Call("addEventListener", "gamepadconnected", js.FuncOf(func(this js.Value, args []js.Value) any {

@@ -221,7 +221,8 @@ var global = uiGlobals{
 	drawDraggedDrawers: true,
 
 	nav: navState{
-		input: DefaultNavInput(),
+		input:  DefaultNavInput(),
+		groups: NavGroupAll,
 	},
 
 	unionBoundsSet: false,
@@ -385,6 +386,9 @@ func mouseCheck(rect glitch.Rect, point glitch.Vec2) bool {
 	// if global.mouseCaught {
 	// 	return false
 	// }
+	if global.pointer.pending {
+		return false // Note: The pointer isn't anywhere yet (See: pointerState.pending)
+	}
 	if rect.Contains(point) {
 		global.mouseCaught = true
 		return true

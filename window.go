@@ -45,7 +45,9 @@ type Window struct {
 	}
 
 	mousePosition     Vec2
-	lastMousePosition Vec2 // The mouse position of the last frame. Used to track the LastInputDevice
+	lastMousePosition Vec2    // The mouse position of the last frame. Used to track the LastInputDevice
+	mouseTravel       float64 // How far the mouse has moved since the gamepad was last used
+	mouseUsed         bool    // See: MouseUsed
 
 	gamepad         gamepadInput
 	lastInputDevice InputDevice
@@ -515,7 +517,7 @@ func (w *Window) Pressed(key Key) bool {
 	if key == KeyUnknown {
 		return false
 	}
-	if isGamepadKey(key) {
+	if IsGamepadKey(key) {
 		return w.gamepad.down[key-GamepadFirst]
 	}
 	// TODO: You could cache these every frame to avoid calling mainthread call (ie {unset, pressed, unpressed})
