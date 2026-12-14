@@ -255,16 +255,9 @@ func doWidget(id eid, text string, mask widgetMask, style Style, rect glitch.Rec
 	} else {
 
 		// -- Drawing Panels ---
+		// Note: downId is for wmDragItem
 		if mask.Get(wmDrawPanel) {
-			if global.activeId == id || global.focusId == id {
-				drawSprite(rect, style.Pressed)
-			} else if global.downId == id {
-				drawSprite(rect, style.Pressed) // Note: This is for wmDragItem
-			} else if global.hotId == id {
-				drawSprite(rect, style.Hovered)
-			} else {
-				drawSprite(rect, style.Normal)
-			}
+			drawSprite(rect, style.state(global.activeId == id || global.focusId == id || global.downId == id, global.hotId == id))
 		}
 
 		// -- Drawing Text ---
@@ -331,6 +324,22 @@ func MeasureTextSize(str string, t TextStyle) glm.Vec2 {
 	return textSize.Add(padSize)
 }
 
+// Returns the size of the text, padding and all, wrapped at the width if the style wraps (See: TextStyle.WordWrap)
+// Note: For sizing a box to its text before it's drawn (ie a deferred layout)
+func MeasureTextWrapped(str string, width float64, t TextStyle) glm.Vec2 {
+	if !t.wordWrap {
+		return MeasureTextSize(str, t)
+	}
+	if str == "" {
+		return glm.Vec2{}
+	}
+	padW := t.padding.Min.X + t.padding.Max.X
+	padH := t.padding.Min.Y + t.padding.Max.Y
+	// Note: Into a rect of no height, because only its width wraps the text. A huge height (ie math.MaxFloat32) would place the text out where a float can't tell its top from its bottom, and measure it as no height at all
+	bounds := MeasureText(str, glm.R(0, 0, width, 0), t)
+	return glm.Vec2{bounds.W() + padW, bounds.H() + padH}
+}
+
 // Returns the rectangular bounds of the drawn text
 func MeasureText(str string, rect glitch.Rect, t TextStyle) glitch.Rect {
 	if str == "" {
@@ -361,6 +370,13 @@ func placeText(bounds glitch.Rect, rect glitch.Rect, t TextStyle) glitch.Rect {
 		return rect.FullAnchorOLD(bounds.ScaledToFit(rect), t.anchor, t.pivot)
 	}
 	return rect.FullAnchorOLD(bounds.Scaled(t.scale), t.anchor, t.pivot)
+}
+
+// Outlines the rect in the color, whether or not the debug mode is on (ie for a layout's own debug overlay)
+func DebugOutline(rect glitch.Rect, color glitch.RGBA) {
+	global.geomDraw.SetColor(color)
+	global.geomDraw.Rectangle2(global.debugMesh, rect, 0.4)
+	global.geomDraw.SetColor(glitch.RGBA{1, 0, 0, 1}) // Note: Back to drawDebug's color
 }
 
 func drawDebug(rect glitch.Rect) {
@@ -417,6 +433,57 @@ func drawDebug(rect glitch.Rect) {
 // 	resp := doWidget(id, text, mask, style, rect)
 // 	return resp
 // }
+
+// --------------------------------------------------------------------------------
+// - Split widgets
+// --------------------------------------------------------------------------------
+// For widgets whose input and drawing happen at different points of the frame (ie a deferred layout, which answers a press while a screen declares it, then lays it out and draws it). Every widget answers its press from the hover tracked last frame, so the split doesn't change how it behaves
+
+// An element's id (See: GetId)
+type ElementId uint64
+
+// Returns the id that a widget drawn with the label gets, so it counts toward the PushId stack and tells duplicate labels apart by order
+func GetId(label string) ElementId {
+	return ElementId(getId(label))
+}
+
+// The input and state of a split widget (See: Respond)
+type Interaction struct {
+	WidgetResp
+	Hovered bool // The pointer is over it, or the nav's focus is (which moves the pointer)
+	Down    bool // It's held, so it's drawn pressed
+	Focused bool // The nav's focus is on it
+}
+
+// Answers the element's input for this frame, from the hover that Track tracked last frame
+func Respond(id ElementId) Interaction {
+	e := eid(id)
+	resp := WidgetResp{}
+	resp.clickable(e)
+	n := &global.nav
+	return Interaction{
+		WidgetResp: resp,
+		Hovered:    global.hotId == e,
+		Down:       global.activeId == e || global.focusId == e,
+		Focused:    n.active && n.hasFocus && n.focusId == e,
+	}
+}
+
+// Tracks the element's hover where it's drawn, and makes it a stop of the nav group, for the next frame's Respond
+// Note: Call it in draw order, because the last element tracked under the pointer takes the hover (ie a button over its panel)
+func Track(id ElementId, rect glitch.Rect, group NavGroup) {
+	e := eid(id)
+	global.trackHover(e, rect)
+	PushNavGroup(group)
+	global.nav.addCandidate(e, rect)
+	PopNavGroup()
+}
+
+// Draws a button's panel for its state, then its text
+func DrawButton(text string, rect glitch.Rect, style Style, in Interaction) {
+	drawSprite(rect, style.state(in.Down, in.Hovered))
+	drawText(text, rect, style.Text)
+}
 
 // --------------------------------------------------------------------------------
 func SmoothDragButton(label string, rect *glitch.Rect, bounds glitch.Rect, step glitch.Vec2, style Style) bool {

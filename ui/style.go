@@ -67,6 +67,17 @@ type Style struct {
 	Text                     TextStyle
 }
 
+// Returns the sprite to draw for the state: pressed while down, else hovered while hovered, else normal
+func (s Style) state(down, hovered bool) SpriteStyle {
+	if down {
+		return s.Pressed
+	}
+	if hovered {
+		return s.Hovered
+	}
+	return s.Normal
+}
+
 func NewStyle(normal Drawer, color glitch.RGBA) Style {
 	return Style{
 		Normal:  NewSpriteStyle(normal, color),

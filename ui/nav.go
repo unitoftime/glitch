@@ -129,12 +129,19 @@ type navState struct {
 	focusId   eid
 	focusRect glitch.Rect
 	hasFocus  bool
-	snap      bool // Set when navigating starts, so that the pointer snaps to the nearest element. Otherwise a pointer without a focus stays where the free pointer left it
+	snap      bool        // Set when navigating starts, so that the pointer snaps to the nearest element. Otherwise a pointer without a focus stays where the free pointer left it
+	snapIn    glitch.Rect // Where the snap looks first, for the start asked for (See: NavFocusNear). Empty for anywhere
+
+	lastAdded eid // The element added last, for NavFocusedLast
+
+	routes, lastRoutes navRoutes // Set by NavRoute this frame, and last frame
 
 	focusNear    glitch.Vec2 // Requested by NavFocusNear, for the next pointer update
+	focusNearIn  glitch.Rect
 	hasFocusNear bool
 
 	start, lastStart       glitch.Vec2 // Offered by NavOfferStart this frame, and last frame
+	startIn, lastStartIn   glitch.Rect
 	hasStart, lastHasStart bool
 	fromMiddle             bool // The snap starts from the middle of the screen, so an offered start replaces it
 
@@ -191,20 +198,54 @@ func (n *navState) group() NavGroup {
 }
 
 // Moves the nav focus to the element nearest the point, as of the next frame (ie the first slot of a panel that just took the focus)
+// within limits it to the elements inside of it (ie a menu's page, rather than the buttons beside it), waiting while there are none. Empty for anywhere
 // Note: This works on the frame that navigating is enabled, before any element has been collected. It does nothing if the mouse has the pointer
-func NavFocusNear(point glitch.Vec2) {
+func NavFocusNear(point glitch.Vec2, within glitch.Rect) {
 	global.nav.focusNear = point
+	global.nav.focusNearIn = within
 	global.nav.hasFocusNear = true
 }
 
-// Offers where the focus starts when a menu opens with the gamepad (ie the menu's first slot), rather than at the element nearest the middle of the screen. Call it every frame that the menu is drawn
+// Offers where the focus starts when a menu opens with the gamepad (ie the menu's first slot), rather than at the element nearest the middle of the screen. Call it every frame that the menu is drawn. within is as for NavFocusNear
 // Note: NavFocusNear wins over it
-func NavOfferStart(point glitch.Vec2) {
+func NavOfferStart(point glitch.Vec2, within glitch.Rect) {
 	global.nav.start = point
+	global.nav.startIn = within
 	global.nav.hasStart = true
 }
 
 // Returns true while the nav focus (rather than the mouse) drives the pointer
+// Returns true if the element drawn last has the nav focus. Unlike comparing NavFocusRect with its rect, this holds while the element moves (ie in a view that pans)
+func NavFocusedLast() bool {
+	n := &global.nav
+	return n.active && n.hasFocus && n.lastAdded == n.focusId
+}
+
+// Where the d-pad moves the focus from the focused element in a direction (one of NavRouteDirs), for elements that aren't laid out in rows and columns (ie a tree, whose moves follow its links). The move goes to the element nearest the point, which can be the focused element itself (ie so that left and right step its value instead, see NavFocusedLast)
+// Call it every frame, while drawing. It applies to the element that has the focus as of this frame, on the next move. A direction without a route moves as usual
+func NavRoute(dir, to glitch.Vec2) {
+	n := &global.nav
+	if !n.active || !n.hasFocus {
+		return
+	}
+	for d := navUp; d <= navRight; d++ {
+		if d.vec() == dir {
+			n.routes.from = n.focusId
+			n.routes.to[d-navUp] = to
+			n.routes.has[d-navUp] = true
+		}
+	}
+}
+
+// The directions that NavRoute takes: up, down, left and right
+var NavRouteDirs = [4]glitch.Vec2{navUp.vec(), navDown.vec(), navLeft.vec(), navRight.vec()}
+
+type navRoutes struct {
+	from eid
+	to   [4]glitch.Vec2 // Indexed by navDir - navUp
+	has  [4]bool
+}
+
 func Navigating() bool {
 	return global.nav.active
 }
@@ -292,6 +333,7 @@ func (n *navState) addCandidate(id eid, rect glitch.Rect) {
 }
 
 func (n *navState) addElement(id eid, rect glitch.Rect, adjusts bool) {
+	n.lastAdded = id
 	if !n.enabled || n.skip > 0 || n.group()&n.groups == 0 {
 		return
 	}
@@ -379,7 +421,8 @@ func (g *uiGlobals) updatePointer() {
 	dt := min(now.Sub(n.lastTime), navMaxCursorStep).Seconds()
 	n.lastTime = now
 
-	n.lastStart, n.lastHasStart = n.start, n.hasStart
+	n.lastStart, n.lastStartIn, n.lastHasStart = n.start, n.startIn, n.hasStart
+	n.lastRoutes, n.routes = n.routes, navRoutes{}
 	n.hasStart = false
 
 	justEnabled := n.enabled && !n.wasEnabled
@@ -430,21 +473,25 @@ func (g *uiGlobals) updatePointer() {
 		}
 		if regrouped && n.active {
 			// Note: Already navigating, but the groups changed (ie a menu opened over the HUD), so the focus starts over from the middle of the screen
-			n.hasFocus, n.snap, n.retryDir, n.fromMiddle = false, true, navNone, true
+			n.hasFocus, n.snap, n.retryDir, n.fromMiddle, n.snapIn = false, true, navNone, true, glitch.Rect{}
 			dir = navNone
 			g.pointer.pos = Bounds().Center()
 		}
 		gamepadOpened := (justEnabled || regrouped) && win.LastInputDevice() == glitch.InputGamepad
-		if gamepadOpened || dir != navNone || scrollY != 0 || cursor != (glitch.Vec2{}) || anyJustPressed(in.Accept) || anyJustPressed(in.Secondary) {
+		// Note: A focus asked for while the gamepad is in use (ie a page changed by a key that isn't a nav input) shows, rather than waiting on the next nav input
+		focusAsked := n.hasFocusNear && win.LastInputDevice() == glitch.InputGamepad
+		if gamepadOpened || focusAsked || dir != navNone || scrollY != 0 || cursor != (glitch.Vec2{}) || anyJustPressed(in.Accept) || anyJustPressed(in.Secondary) {
 			if !n.active {
 				// Note: The input that starts navigating only picks up the focus, rather than also moving it
 				n.active = true
 				n.hasFocus = false
 				n.snap = true
+				n.snapIn = glitch.Rect{}
 				n.waitRelease = true // Note: So that an Accept that starts navigating doesn't press what the mouse was over
 				dir = navNone
 				g.pointer.pos = mouse
-				n.fromMiddle = gamepadOpened
+				// Note: A screen's offered start wins over where the mouse was left (See: NavOfferStart)
+				n.fromMiddle = gamepadOpened || n.lastHasStart
 				if gamepadOpened {
 					// Note: The mouse is idle somewhere unrelated, so the snap starts from the middle of the screen, where menus usually are
 					g.pointer.pos = Bounds().Center()
@@ -452,7 +499,7 @@ func (g *uiGlobals) updatePointer() {
 			}
 		}
 		if n.hasFocusNear && n.active {
-			n.hasFocus, n.snap, n.retryDir, n.fromMiddle = false, true, navNone, false
+			n.hasFocus, n.snap, n.retryDir, n.fromMiddle, n.snapIn = false, true, navNone, false, n.focusNearIn
 			g.pointer.pos = n.focusNear
 		}
 	}
@@ -490,7 +537,7 @@ func (g *uiGlobals) updatePointer() {
 		}
 		// Note: Offered by the menu that just opened, which only draws (and offers) from the frame after it opens. The pointer waits on the snap until then, so it can move without hovering anything
 		if n.snap && n.fromMiddle && n.lastHasStart {
-			g.pointer.pos = n.lastStart
+			g.pointer.pos, n.snapIn = n.lastStart, n.lastStartIn
 		}
 		g.pointer.scroll.Y += n.updateFocus(dir, g.pointer.pos)
 		if n.hasFocus {
@@ -590,7 +637,12 @@ func (n *navState) updateFocus(dir navDir, pointer glitch.Vec2) float64 {
 			n.hasFocus = n.move(dir)
 		}
 		if !n.hasFocus && (dir != navNone || n.snap) {
-			n.hasFocus = n.focusNearest(pointer, nil)
+			// Note: A snap to an asked for start only lands where it was asked to. A move goes anywhere
+			var within *glitch.Rect
+			if dir == navNone && n.snapIn != (glitch.Rect{}) {
+				within = &n.snapIn
+			}
+			n.hasFocus = n.focusNearest(pointer, within)
 		}
 		// Note: The snap stays set until it finds an element, because there are none on the frame that navigating is enabled (they are only collected while it is enabled)
 		if n.hasFocus {
@@ -620,6 +672,12 @@ func (n *navState) updateFocus(dir navDir, pointer glitch.Vec2) float64 {
 	}
 
 	// Note: A list that can still scroll that way keeps the focus: it scrolls, rather than the focus leaving it for an element past its end
+	// Note: A route set for the focus replaces the move's search (See: NavRoute)
+	if r := n.lastRoutes; r.has[dir-navUp] && r.from == n.focusId {
+		n.focusNearest(r.to[dir-navUp], nil)
+		return 0
+	}
+
 	canScroll := inList && ((dir == navUp && region.up) || (dir == navDown && region.down))
 	best := n.best(dir)
 	if best >= 0 && !(canScroll && n.leaves(region, inList, best)) {
