@@ -59,9 +59,9 @@ func hashToId(crc uint64) eid {
 	return eid(crc)
 }
 
-// Note: This must match the id that getId returns for the first use of the label in a frame (outside of any PushId)
+// Note: This must match the id that getId returns for the first use of the label in a frame, under the same PushIds. So Focus and HasFocus find an element drawn inside a pushed id (ie a layout's custom element) when they're called there too
 func getIdNoBump(label string) eid {
-	return hashToId(crc(label))
+	return hashToId(updateCrcWithIdStack(crc(label)))
 }
 
 func getId(label string) eid {

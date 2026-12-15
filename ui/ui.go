@@ -458,7 +458,7 @@ func (g *uiGlobals) scrollCandidate(id eid, rect glitch.Rect) {
 	}
 }
 
-// Gives the keyboard to the element with this label
+// Gives the keyboard to the element with this label. Call it under the same PushIds that the element is drawn in
 // Note: The cursor goes to the end of the text, see SetCursorPos to put it somewhere else
 // Note: Focusing the element that already has the keyboard keeps its cursor and selection, because some callers (ie a chat box) focus their input every frame
 func Focus(label string) {
@@ -480,7 +480,7 @@ func KeyboardCaptured() bool {
 	return global.focusId != invalidId || dbg.popupId != invalidId
 }
 
-// Returns true if the element with this label has the keyboard
+// Returns true if the element with this label has the keyboard. Call it under the same PushIds that the element is drawn in
 func HasFocus(label string) bool {
 	return global.focusId != invalidId && global.focusId == getIdNoBump(label)
 }

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -13,9 +15,10 @@ import (
 // --------------------------------------------------------------------------------
 // - Text Input
 // --------------------------------------------------------------------------------
-// A single line text box. It has the keyboard from a click on it until a click anywhere else (see focusOnClick), and while it does:
+// A text box, of one line or of several (see TextInputConfig.Lines). It has the keyboard from a click on it until a click anywhere else (see focusOnClick), and while it does:
 // - Typing, pasting, Backspace and Delete replace the selection, if there is one
-// - Arrows, Home and End move the cursor. Ctrl (or Alt, ie Option on macOS) moves by word, and Super (Cmd on macOS) with an arrow goes to the start or end. Shift extends the selection
+// - Arrows, Home and End move the cursor. Ctrl (or Alt, ie Option on macOS) moves by word, and Super (Cmd on macOS) with an arrow goes to the start or end of the row. Ctrl with Home or End, or Super with Up or Down, goes to the start or end of the text. Shift extends the selection
+// - With several lines, the text wraps at spaces, Enter starts a new line, Up and Down move between rows, and the rows scroll to keep the cursor in view
 // - Ctrl (or Cmd) with A selects all, C copies, X cuts, V pastes, Z undoes, and Y or Shift+Z redoes
 // - Clicking puts the cursor where it lands, dragging selects, shift-clicking extends the selection, and a double click selects a word
 // Note: Cmd counts as Ctrl, and Option as the word key, everywhere, rather than only on macOS. So the browser build gets them on a Mac too, where it can't tell what it runs on. On the other systems those keys are mostly taken by the system anyway
@@ -24,6 +27,7 @@ import (
 type TextInputConfig struct {
 	Placeholder string // Drawn dim while the text is empty, with the cursor at its start
 	MaxLen      int    // The most bytes that the text can have, ie to match a limit that a server checks. 0 is no limit
+	Lines       int    // The rows that are shown. More than 1 makes a box that wraps its text and takes newlines. 0 is 1
 }
 
 func TextInput(label string, str *string, rect glitch.Rect, style Style) {
@@ -47,7 +51,7 @@ type textEdit struct {
 	id     eid // The input that it belongs to. It starts over when another input gets the keyboard
 	cursor int // Byte index into the text, always on a rune boundary
 	anchor int // The other end of the selection, which is the text between it and the cursor. Equal to the cursor when nothing is selected
-	scroll int // Byte index of the first rune that is shown, so that a text wider than the input keeps the cursor in view
+	scroll int // Byte index of the first rune that is shown, so that a text wider (or with several lines, taller) than the input keeps the cursor in view
 
 	undo, redo []textSnapshot
 	lastKind   editKind // What the last edit was, so that a run of typing or deleting is undone as one step
@@ -182,7 +186,8 @@ func (e *textEdit) selectedText(str string) string {
 }
 
 // Applies this frame's keyboard to the text. Returns the new text
-func (e *textEdit) handleKeys(str string, config TextInputConfig) string {
+// Note: Moving between rows uses the layout from the start of the frame. It's only off on a frame that both edits the text and moves, which the clamp afterwards keeps safe
+func (e *textEdit) handleKeys(str string, config TextInputConfig, layout *textLayout) string {
 	win := global.win
 	ctrl := win.Pressed(glitch.KeyLeftControl) || win.Pressed(glitch.KeyRightControl)
 	alt := win.Pressed(glitch.KeyLeftAlt) || win.Pressed(glitch.KeyRightAlt)
@@ -198,7 +203,10 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig) string {
 
 	// Note: Not while a shortcut is held, so that Ctrl+A doesn't also type an 'a'. Except with Alt too, because AltGr sends Ctrl and Alt together, and it does type
 	if typed := win.Typed(); len(typed) > 0 && !(shortcut && !alt) {
-		str = e.replaceSelection(str, singleLine(string(typed)), config.MaxLen, editTyping)
+		str = e.replaceSelection(str, layout.filter(string(typed)), config.MaxLen, editTyping)
+	}
+	if layout.multiline && (pressed(glitch.KeyEnter) || pressed(glitch.KeyKPEnter)) {
+		str = e.replaceSelection(str, "\n", config.MaxLen, editTyping)
 	}
 
 	if shortcut {
@@ -217,7 +225,7 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig) string {
 			}
 		case win.JustPressed(glitch.KeyV):
 			// Note: Empty in the browser, where pasted text comes in through Window.Pasted instead
-			str = e.replaceSelection(str, singleLine(win.Clipboard()), config.MaxLen, editOther)
+			str = e.replaceSelection(str, layout.filter(win.Clipboard()), config.MaxLen, editOther)
 		case pressed(glitch.KeyY), shift && pressed(glitch.KeyZ):
 			str = e.step(str, &e.redo, &e.undo)
 		case pressed(glitch.KeyZ):
@@ -225,13 +233,15 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig) string {
 		}
 	}
 	if pasted := win.Pasted(); pasted != "" {
-		str = e.replaceSelection(str, singleLine(pasted), config.MaxLen, editOther)
+		str = e.replaceSelection(str, layout.filter(pasted), config.MaxLen, editOther)
 	}
 
+	rowStart, rowEnd := layout.rowAround(e.cursor)
+	rowStart, rowEnd = runeBoundary(str, rowStart), runeBoundary(str, rowEnd) // Note: Kept inside the text, which an edit above can have shortened
 	if pressed(glitch.KeyBackspace) {
 		start := prevRune(str, e.cursor)
 		if toEnd {
-			start = 0
+			start = rowStart
 		} else if byWord {
 			start = findWordIndexLeft(str, e.cursor)
 		}
@@ -240,7 +250,7 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig) string {
 	if pressed(glitch.KeyDelete) {
 		end := nextRune(str, e.cursor)
 		if toEnd {
-			end = len(str)
+			end = rowEnd
 		} else if byWord {
 			end = findWordIndexRight(str, e.cursor)
 		}
@@ -251,7 +261,7 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig) string {
 		start, _ := e.selection()
 		switch {
 		case toEnd:
-			e.moveTo(0, shift)
+			e.moveTo(rowStart, shift)
 		case byWord:
 			e.moveTo(findWordIndexLeft(str, e.cursor), shift)
 		case e.hasSelection() && !shift:
@@ -264,7 +274,7 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig) string {
 		_, end := e.selection()
 		switch {
 		case toEnd:
-			e.moveTo(len(str), shift)
+			e.moveTo(rowEnd, shift)
 		case byWord:
 			e.moveTo(findWordIndexRight(str, e.cursor), shift)
 		case e.hasSelection() && !shift:
@@ -273,11 +283,35 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig) string {
 			e.moveTo(nextRune(str, e.cursor), shift)
 		}
 	}
+	if layout.multiline {
+		if pressed(glitch.KeyUp) {
+			if toEnd {
+				e.moveTo(0, shift)
+			} else {
+				e.moveTo(layout.indexAbove(e.cursor), shift)
+			}
+		}
+		if pressed(glitch.KeyDown) {
+			if toEnd {
+				e.moveTo(len(str), shift)
+			} else {
+				e.moveTo(layout.indexBelow(e.cursor), shift)
+			}
+		}
+	}
 	if win.JustPressed(glitch.KeyHome) {
-		e.moveTo(0, shift)
+		if ctrl {
+			e.moveTo(0, shift)
+		} else {
+			e.moveTo(rowStart, shift)
+		}
 	}
 	if win.JustPressed(glitch.KeyEnd) {
-		e.moveTo(len(str), shift)
+		if ctrl {
+			e.moveTo(len(str), shift)
+		} else {
+			e.moveTo(rowEnd, shift)
+		}
 	}
 
 	return str
@@ -286,7 +320,7 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig) string {
 // Applies this frame's mouse to the cursor: a click puts it where it lands, a drag selects, shift extends the selection, and a double click selects a word
 func (e *textEdit) handleMouse(str string, hot bool, layout *textLayout) {
 	if hot && global.pointer.pressed[PointerPrimary] {
-		idx := layout.indexAt(str, global.pointer.pos.X)
+		idx := layout.indexAt(str, global.pointer.pos)
 		e.dragging = pressSelection(str, idx, &e.anchor, &e.cursor, &e.clicks)
 		e.lastKind = editNone
 		e.touch()
@@ -296,58 +330,166 @@ func (e *textEdit) handleMouse(str string, hot bool, layout *textLayout) {
 		if !global.pointer.down[PointerPrimary] {
 			e.dragging = false
 		} else {
-			e.moveTo(layout.indexAt(str, global.pointer.pos.X), true)
+			e.moveTo(layout.indexAt(str, global.pointer.pos), true)
 			global.mouseCaught = true // Note: The drag keeps the mouse even after it leaves the input, so it isn't also an attack
 		}
 	}
 }
 
 // Where the text of an input sits on the screen, and the part of it that is shown
+// Note: One line and several lines share it. A single line is one row that scrolls across, and several lines are wrapped rows that scroll down
 type textLayout struct {
-	area       glitch.Rect // Inside of the text padding
-	line       glitch.Rect // Where a line of the text is drawn, which the cursor and the selection fill the height of
-	scale      float64     // Of the text, on top of the font scale
-	start, end int         // The bytes of the text that are shown
+	area      glitch.Rect // Inside of the text padding
+	top       float64     // The top of the first row that is shown
+	rowHeight float64     // On the screen
+	scale     float64     // Of the text, on top of the font scale
+	multiline bool
 
 	// Note: Reused between frames, see uiGlobals.textLayout
-	bounds  []int     // Every rune boundary from start to end
-	offsets []float64 // The x of each of the bounds, from the left of the area
+	carets []glitch.TextCaret // One in front of each rune and one at the end, laid out like a wrapped text is drawn. X is in the units of the font scale, from the start of the caret's row
+	rows   []textRow          // The rows that are shown, top first
+}
+
+// A row of an input that is shown
+type textRow struct {
+	start, end  int     // The bytes that are shown. A newline, or a space that the row wraps at, sits just past the end
+	first, last int     // The carets of the start and the end
+	x           float64 // The caret x that the row is shown from. Past 0 when a single line has scrolled
 }
 
 // Lays out the text in the rect. The scroll keeps the cursor in view when the edit is given, ie for the input that has the keyboard. Others show the start of their text
-func (l *textLayout) update(str string, rect glitch.Rect, t TextStyle, e *textEdit) {
+func (l *textLayout) update(str string, rect glitch.Rect, t TextStyle, lines int, e *textEdit) {
+	lines = max(1, lines)
+	l.multiline = lines > 1
 	l.area = rect.Unpad(t.padding)
-	l.scale = inputTextScale(l.area, t)
+	l.scale = inputTextScale(l.area, t, lines)
+	l.rowHeight = global.atlas.UngappedLineHeight() * global.fontScale * l.scale
 
-	lineHeight := global.atlas.UngappedLineHeight() * global.fontScale * l.scale
-	l.line = l.area.FullAnchorOLD(glm.R(0, 0, 0, lineHeight), glitch.Vec2{0, t.anchor.Y}, glitch.Vec2{0, t.pivot.Y})
+	block := l.area.FullAnchorOLD(glm.R(0, 0, 0, float64(lines)*l.rowHeight), glitch.Vec2{0, t.anchor.Y}, glitch.Vec2{0, t.pivot.Y})
+	l.top = block.Max.Y
 
-	l.start = 0
+	l.carets, _ = global.atlas.AppendCarets(l.carets[:0], str, global.fontScale, l.multiline, l.area.W()/l.scale)
+	if l.multiline {
+		l.showRows(lines, e)
+	} else {
+		l.showLine(str, e)
+	}
+}
+
+// Shows as much of a single line as fits from the scroll, which first moves to keep the cursor in view
+func (l *textLayout) showLine(str string, e *textEdit) {
+	start := 0
 	if e != nil {
 		e.scroll = min(e.scroll, e.cursor)
-		for e.scroll < e.cursor && l.width(str[e.scroll:e.cursor]) > l.area.W() {
+		for e.scroll < e.cursor && l.widthBetween(e.scroll, e.cursor) > l.area.W() {
 			e.scroll = nextRune(str, e.scroll) // Note: Moves the start up until the cursor fits
 		}
-		for e.scroll > 0 && l.width(str[prevRune(str, e.scroll):]) <= l.area.W() {
+		for e.scroll > 0 && l.widthBetween(prevRune(str, e.scroll), len(str)) <= l.area.W() {
 			e.scroll = prevRune(str, e.scroll) // Note: Pulls the start back while the rest still fits, ie after deleting from the end
 		}
-		l.start = e.scroll
+		start = e.scroll
 	}
 
-	l.bounds = append(l.bounds[:0], l.start)
-	l.offsets = append(l.offsets[:0], 0)
-	l.end = l.start
-	x := 0.0
-	for i, r := range str[l.start:] {
-		x += global.atlas.RuneAdvance(r, global.fontScale) * l.scale
-		if x > l.area.W() {
+	row := textRow{first: l.caretAt(start)}
+	row.x = l.carets[row.first].X
+	row.last = row.first
+	for row.last+1 < len(l.carets) && (l.carets[row.last+1].X-row.x)*l.scale <= l.area.W() {
+		row.last++
+	}
+	row.start, row.end = l.carets[row.first].Index, l.carets[row.last].Index
+	l.rows = append(l.rows[:0], row)
+}
+
+// Shows the rows that fit from the scroll's row, which first moves to keep the cursor's row in view
+func (l *textLayout) showRows(lines int, e *textEdit) {
+	first := 0
+	if e != nil {
+		lastRow := l.carets[len(l.carets)-1].Row
+		cursorRow := l.carets[l.caretAt(e.cursor)].Row
+		first = l.carets[l.caretAt(e.scroll)].Row
+		first = min(first, cursorRow)               // Note: Up to the cursor
+		first = max(first, cursorRow-lines+1)       // Note: Down to the cursor
+		first = min(first, max(0, lastRow-lines+1)) // Note: Pulls back while the rows below still fit, ie after deleting from the end
+	}
+
+	l.rows = l.rows[:0]
+	for i, c := range l.carets {
+		if c.Row < first {
+			continue
+		}
+		if c.Row >= first+lines {
 			break
 		}
-
-		l.end = l.start + i + utf8.RuneLen(r)
-		l.bounds = append(l.bounds, l.end)
-		l.offsets = append(l.offsets, x)
+		if len(l.rows) == 0 || l.carets[l.rows[len(l.rows)-1].first].Row != c.Row {
+			l.rows = append(l.rows, textRow{start: c.Index, first: i})
+		}
+		row := &l.rows[len(l.rows)-1]
+		row.end, row.last = c.Index, i
 	}
+
+	if e != nil {
+		e.scroll = l.rows[0].start
+	}
+}
+
+// Returns the caret of the byte index, or the end caret past the text
+func (l *textLayout) caretAt(idx int) int {
+	at, _ := slices.BinarySearchFunc(l.carets, idx, func(c glitch.TextCaret, idx int) int { return c.Index - idx })
+	return min(at, len(l.carets)-1)
+}
+
+// Returns the first and last carets of the row
+func (l *textLayout) rowCarets(row int) (int, int) {
+	first, _ := slices.BinarySearchFunc(l.carets, row, func(c glitch.TextCaret, row int) int { return c.Row - row })
+	first = min(first, len(l.carets)-1)
+	last := first
+	for last+1 < len(l.carets) && l.carets[last+1].Row == row {
+		last++
+	}
+	return first, last
+}
+
+// Returns the byte index of the caret from first to last that is nearest to the x, in the units of the carets
+func (l *textLayout) nearest(first, last int, x float64) int {
+	best := first
+	for i := first + 1; i <= last; i++ {
+		if abs(l.carets[i].X-x) < abs(l.carets[best].X-x) {
+			best = i
+		}
+	}
+	return l.carets[best].Index
+}
+
+// Returns the start and end of the row that the byte index is on, which is the whole text for a single line
+func (l *textLayout) rowAround(idx int) (int, int) {
+	first, last := l.rowCarets(l.carets[l.caretAt(idx)].Row)
+	return l.carets[first].Index, l.carets[last].Index
+}
+
+// Returns the byte index on the row above, nearest across to the byte index. From the first row it's the start of the text
+func (l *textLayout) indexAbove(idx int) int {
+	c := l.carets[l.caretAt(idx)]
+	if c.Row == 0 {
+		return 0
+	}
+	first, last := l.rowCarets(c.Row - 1)
+	return l.nearest(first, last, c.X)
+}
+
+// Returns the byte index on the row below, nearest across to the byte index. From the last row it's the end of the text
+func (l *textLayout) indexBelow(idx int) int {
+	c := l.carets[l.caretAt(idx)]
+	end := l.carets[len(l.carets)-1]
+	if c.Row == end.Row {
+		return end.Index
+	}
+	first, last := l.rowCarets(c.Row + 1)
+	return l.nearest(first, last, c.X)
+}
+
+// The width on the screen between two byte indexes on one row
+func (l *textLayout) widthBetween(a, b int) float64 {
+	return (l.carets[l.caretAt(b)].X - l.carets[l.caretAt(a)].X) * l.scale
 }
 
 // The width that the text takes up at the layout's scale
@@ -359,64 +501,70 @@ func (l *textLayout) width(str string) float64 {
 	return w
 }
 
-// Returns the x on the screen of the byte index. An index outside of what is shown is put at the nearest edge of it
-func (l *textLayout) xOf(idx int) float64 {
-	for i, b := range l.bounds {
-		if b >= idx {
-			return l.area.Min.X + l.offsets[i]
-		}
-	}
-	return l.area.Min.X + l.offsets[len(l.offsets)-1]
+// Returns the x on the screen of the byte index. An index outside of what the row shows is put at the nearest edge of it
+func (l *textLayout) xOf(row textRow, idx int) float64 {
+	at := clamp(row.first, row.last, l.caretAt(idx))
+	return l.area.Min.X + (l.carets[at].X-row.x)*l.scale
 }
 
-// Returns the rune boundary nearest to the x on the screen. Past an edge it is the rune just beyond what is shown, so that a drag past the edge scrolls
-func (l *textLayout) indexAt(str string, x float64) int {
-	if x < l.area.Min.X && l.start > 0 {
-		return prevRune(str, l.start)
-	}
-	if x > l.area.Max.X && l.end < len(str) {
-		return nextRune(str, l.end)
-	}
-
-	best := l.bounds[0]
-	bestDist := -1.0
-	for i, b := range l.bounds {
-		dist := abs(l.area.Min.X + l.offsets[i] - x)
-		if bestDist < 0 || dist < bestDist {
-			best, bestDist = b, dist
+// Returns the rune boundary nearest to the position on the screen. Past an edge it is the rune just beyond what is shown, so that a drag past the edge scrolls
+func (l *textLayout) indexAt(str string, pos glm.Vec2) int {
+	first, last := l.rows[0], l.rows[len(l.rows)-1]
+	if l.multiline {
+		if pos.Y > l.area.Max.Y && first.start > 0 {
+			return prevRune(str, first.start) // Note: The end of the row above
+		}
+		if pos.Y < l.area.Min.Y && last.end < len(str) {
+			return nextRune(str, last.end) // Note: The start of the row below
+		}
+	} else {
+		if pos.X < l.area.Min.X && first.start > 0 {
+			return prevRune(str, first.start)
+		}
+		if pos.X > l.area.Max.X && last.end < len(str) {
+			return nextRune(str, last.end)
 		}
 	}
-	return best
+
+	i := clamp(0, len(l.rows)-1, int(math.Floor((l.top-pos.Y)/l.rowHeight)))
+	row := l.rows[i]
+	return l.nearest(row.first, row.last, row.x+(pos.X-l.area.Min.X)/l.scale)
 }
 
-// Returns the rect across the line from one x to another
-func (l *textLayout) span(x1, x2 float64) glitch.Rect {
-	return glm.R(x1, l.line.Min.Y, x2, l.line.Max.Y)
+// Returns the rect across the shown row from one x to another
+func (l *textLayout) rowRect(i int, x1, x2 float64) glitch.Rect {
+	top := l.top - float64(i)*l.rowHeight
+	return glm.R(x1, top-l.rowHeight, x2, top)
+}
+
+// Keeps only the characters that the input takes, see filterText
+func (l *textLayout) filter(str string) string {
+	return filterText(str, l.multiline)
 }
 
 // The scale that the text of an input is drawn at, on top of the font scale
-// Note: An auto fit style fits a line of text to the height of the input, rather than fitting the whole text into it, so the text doesn't shrink as it's typed
-func inputTextScale(area glitch.Rect, t TextStyle) float64 {
+// Note: An auto fit style fits its rows of text to the height of the input, rather than fitting the whole text into it, so the text doesn't shrink as it's typed
+func inputTextScale(area glitch.Rect, t TextStyle, lines int) float64 {
 	if !t.autoFit {
 		return t.scale
 	}
 
-	scale := area.H() / (global.atlas.UngappedLineHeight() * global.fontScale)
+	scale := area.H() / (global.atlas.UngappedLineHeight() * global.fontScale * float64(lines))
 	if t.fitInteger {
 		scale = max(1, float64(int(scale)))
 	}
 	return scale
 }
 
-// Draws one line of text at the layout's scale, starting from the x
-func (l *textLayout) drawLine(str string, x float64, t TextStyle) {
+// Draws text on a shown row at the layout's scale, from the left of the area
+func (l *textLayout) drawRow(i int, str string, t TextStyle) {
 	if str == "" {
 		return
 	}
 
 	text := global.getText(str, t, l.area)
-	w := text.Bounds().W() * l.scale
-	text.RectDrawColorMask(global.sorter, glm.R(x, l.line.Min.Y, x+w, l.line.Max.Y), t.color)
+	x := l.area.Min.X
+	text.RectDrawColorMask(global.sorter, l.rowRect(i, x, x+text.Bounds().W()*l.scale), t.color)
 }
 
 func textInputId(id eid, str *string, rect glitch.Rect, style Style, config TextInputConfig, cursor SpriteStyle, cursorWidth float64) {
@@ -440,13 +588,13 @@ func textInputId(id eid, str *string, rect glitch.Rect, style Style, config Text
 		}
 		e.clamp(*str)
 
-		layout.update(*str, rect, t, e)
+		layout.update(*str, rect, t, config.Lines, e)
 		e.handleMouse(*str, global.hotId == id, layout)
-		*str = e.handleKeys(*str, config)
+		*str = e.handleKeys(*str, config, layout)
 		e.clamp(*str)
-		layout.update(*str, rect, t, e)
+		layout.update(*str, rect, t, config.Lines, e)
 	} else {
-		layout.update(*str, rect, t, nil)
+		layout.update(*str, rect, t, config.Lines, nil)
 	}
 
 	doWidget(id, "", wmDrawPanel, style, rect)
@@ -458,27 +606,38 @@ func textInputId(id eid, str *string, rect glitch.Rect, style Style, config Text
 		for hint != "" && layout.width(hint) > layout.area.W() {
 			hint = hint[:prevRune(hint, len(hint))] // Note: Cut to the input, like a long text is
 		}
-		layout.drawLine(hint, layout.area.Min.X, placeholder)
+		layout.drawRow(0, hint, placeholder)
 	} else {
-		if focused && e.hasSelection() {
-			start, end := e.selection()
-			selected := SpriteStyle{cursor.sprite, cursor.color.Mult(glm.Alpha(selectionAlpha)), 0}
-			drawSprite(layout.span(layout.xOf(start), layout.xOf(end)), selected)
+		selStart, selEnd := e.selection()
+		showSelection := focused && e.hasSelection()
+		selected := SpriteStyle{cursor.sprite, cursor.color.Mult(glm.Alpha(selectionAlpha)), 0}
+		for i, row := range layout.rows {
+			if a, b := max(selStart, row.start), min(selEnd, row.end); showSelection && a < b {
+				drawSprite(layout.rowRect(i, layout.xOf(row, a), layout.xOf(row, b)), selected)
+			}
+			layout.drawRow(i, (*str)[row.start:row.end], t)
 		}
-		layout.drawLine((*str)[layout.start:layout.end], layout.area.Min.X, t)
 	}
 
 	if focused && time.Since(e.lastActive)%cursorBlinkPeriod < cursorBlinkPeriod/2 {
-		x := layout.xOf(e.cursor)
-		drawSprite(layout.span(x, x+cursorWidth), cursor)
+		for i, row := range layout.rows {
+			if row.start <= e.cursor && e.cursor <= row.end {
+				x := layout.xOf(row, e.cursor)
+				drawSprite(layout.rowRect(i, x, x+cursorWidth), cursor)
+				break
+			}
+		}
 	}
 }
 
 // --------------------------------------------------------------------------------
 // - Text helpers
 // --------------------------------------------------------------------------------
+// The runes between words, for moving and deleting by word, and for selecting a word
+const wordBreaks = " \n"
+
 func findWordIndexLeft(str string, cursorPos int) int {
-	lastIndex := strings.LastIndex(strings.TrimRight(str[:cursorPos], " "), " ")
+	lastIndex := strings.LastIndexAny(strings.TrimRight(str[:cursorPos], wordBreaks), wordBreaks)
 	if lastIndex < 0 {
 		// Means there were no spaces, find start
 		return 0
@@ -487,9 +646,9 @@ func findWordIndexLeft(str string, cursorPos int) int {
 }
 
 func findWordIndexRight(str string, cursorPos int) int {
-	trimmed := strings.TrimLeft(str[cursorPos:], " ")
+	trimmed := strings.TrimLeft(str[cursorPos:], wordBreaks)
 	trimAmount := len(str[cursorPos:]) - len(trimmed)
-	lastIndex := strings.Index(trimmed, " ")
+	lastIndex := strings.IndexAny(trimmed, wordBreaks)
 	if lastIndex < 0 {
 		// Means there were no spaces, find end
 		return len(str)
@@ -508,12 +667,12 @@ func wordAt(str string, idx int) (int, int) {
 		at = prevRune(str, len(str))
 	}
 	r, _ := utf8.DecodeRuneInString(str[at:])
-	onSpace := r == ' '
+	onSpace := strings.ContainsRune(wordBreaks, r)
 
 	start := at
 	for start > 0 {
 		r, size := utf8.DecodeLastRuneInString(str[:start])
-		if (r == ' ') != onSpace {
+		if strings.ContainsRune(wordBreaks, r) != onSpace {
 			break
 		}
 		start -= size
@@ -521,7 +680,7 @@ func wordAt(str string, idx int) (int, int) {
 	end := at
 	for end < len(str) {
 		r, size := utf8.DecodeRuneInString(str[end:])
-		if (r == ' ') != onSpace {
+		if strings.ContainsRune(wordBreaks, r) != onSpace {
 			break
 		}
 		end += size
@@ -561,9 +720,12 @@ func fitBytes(str string, n int) string {
 	return str[:runeBoundary(str, n)]
 }
 
-// Drops newlines and other control characters, so pasted text fits on one line
-func singleLine(str string) string {
+// Drops control characters, so typed or pasted text fits the input. Newlines are kept when it has several lines
+func filterText(str string, keepNewlines bool) string {
 	return strings.Map(func(r rune) rune {
+		if r == '\n' && keepNewlines {
+			return r
+		}
 		if unicode.IsControl(r) {
 			return -1
 		}
