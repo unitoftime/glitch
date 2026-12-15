@@ -704,6 +704,11 @@ func ScrollbarReverse(idx *int, total int, rect, hoverRect glitch.Rect) {
 	*idx = -int(math.Round(val))
 }
 
+// Draws a scrollbar's empty track, with no handle or arrows, for a list that keeps its scrollbar's room while there's nothing to scroll, so that its content doesn't move as the bar comes and goes
+func ScrollbarTrack(rect glitch.Rect) {
+	drawSprite(rect, gStyle.ScrollbarBg.Normal)
+}
+
 // Scrolls a list of count rows, of which shown fit in view. Clamps idx into range, draws the scrollbar into rect and returns the visible rows as [start, end)
 // Note: hoverRect is the region that the mouse wheel scrolls, usually the list itself. For a grid, pass rows and multiply the range by the column count
 func ScrollRows(idx *int, count, shown int, rect, hoverRect glitch.Rect) (int, int) {
