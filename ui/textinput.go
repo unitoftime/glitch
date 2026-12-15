@@ -23,7 +23,7 @@ import (
 // The options of a text input, see TextInputExt
 type TextInputConfig struct {
 	Placeholder string // Drawn dim while the text is empty, with the cursor at its start
-	MaxLen int // The most bytes that the text can have, ie to match a limit that a server checks. 0 is no limit
+	MaxLen      int    // The most bytes that the text can have, ie to match a limit that a server checks. 0 is no limit
 }
 
 func TextInput(label string, str *string, rect glitch.Rect, style Style) {
@@ -35,39 +35,40 @@ func TextInputExt(label string, str *string, rect glitch.Rect, style Style, conf
 }
 
 const (
-	maxUndoSteps = 100
-	doubleClickTime = 400 * time.Millisecond
+	maxUndoSteps      = 100
+	doubleClickTime   = 400 * time.Millisecond
 	cursorBlinkPeriod = 1060 * time.Millisecond // One on and off. The cursor shows for the first half
-	selectionAlpha = 0.35 // Of the cursor's color, for the highlight behind the selected text
-	placeholderAlpha = 0.5 // Of the text's color
+	selectionAlpha    = 0.35                    // Of the cursor's color, for the highlight behind the selected text
+	placeholderAlpha  = 0.5                     // Of the text's color
 )
 
 // The editing state of the text input that has the keyboard. Only one input has it at a time, so there is only one of these (see uiGlobals.edit)
 type textEdit struct {
-	id eid // The input that it belongs to. It starts over when another input gets the keyboard
+	id     eid // The input that it belongs to. It starts over when another input gets the keyboard
 	cursor int // Byte index into the text, always on a rune boundary
 	anchor int // The other end of the selection, which is the text between it and the cursor. Equal to the cursor when nothing is selected
 	scroll int // Byte index of the first rune that is shown, so that a text wider than the input keeps the cursor in view
 
 	undo, redo []textSnapshot
-	lastKind editKind // What the last edit was, so that a run of typing or deleting is undone as one step
+	lastKind   editKind // What the last edit was, so that a run of typing or deleting is undone as one step
 
 	lastActive time.Time // The last edit, move or click. The cursor blink restarts from it, so the cursor shows while they're working
-	clicks clickTracker
-	dragging bool // A drag that started in the input, which selects as it goes
+	clicks     clickTracker
+	dragging   bool // A drag that started in the input, which selects as it goes
 }
 
 type textSnapshot struct {
-	str string
+	str            string
 	cursor, anchor int
 }
 
 type editKind uint8
+
 const (
-	editNone editKind = iota // Not an edit, ie a move. It ends a run of typing
-	editTyping // Runs of these are one undo step
-	editDeleting // Runs of these are one undo step
-	editOther // Each of these is its own undo step, ie a paste or a cut
+	editNone     editKind = iota // Not an edit, ie a move. It ends a run of typing
+	editTyping                   // Runs of these are one undo step
+	editDeleting                 // Runs of these are one undo step
+	editOther                    // Each of these is its own undo step, ie a paste or a cut
 )
 
 // Gives the keyboard to the input, with the cursor at the byte index
@@ -79,11 +80,11 @@ func (g *uiGlobals) beginEdit(id eid, cursor int) {
 	e := &g.edit
 	undo, redo := e.undo[:0], e.redo[:0]
 	*e = textEdit{
-		id: id,
-		cursor: cursor,
-		anchor: cursor,
-		undo: undo,
-		redo: redo,
+		id:         id,
+		cursor:     cursor,
+		anchor:     cursor,
+		undo:       undo,
+		redo:       redo,
 		lastActive: time.Now(),
 	}
 }
@@ -120,7 +121,9 @@ func (e *textEdit) moveTo(idx int, extend bool) {
 
 // Saves the text for undo before an edit of the kind. A run of typing or deleting only saves before its first edit
 func (e *textEdit) record(str string, kind editKind) {
-	if kind != editOther && kind == e.lastKind { return }
+	if kind != editOther && kind == e.lastKind {
+		return
+	}
 
 	e.undo = append(e.undo, textSnapshot{str, e.cursor, e.anchor})
 	if len(e.undo) > maxUndoSteps {
@@ -135,9 +138,11 @@ func (e *textEdit) record(str string, kind editKind) {
 func (e *textEdit) replaceSelection(str, insert string, maxLen int, kind editKind) string {
 	start, end := e.selection()
 	if maxLen > 0 {
-		insert = fitBytes(insert, maxLen - (len(str) - (end - start)))
+		insert = fitBytes(insert, maxLen-(len(str)-(end-start)))
 	}
-	if insert == "" && start == end { return str } // Nothing changes
+	if insert == "" && start == end {
+		return str
+	} // Nothing changes
 
 	e.record(str, kind)
 	str = str[:start] + insert + str[end:]
@@ -157,7 +162,9 @@ func (e *textEdit) deleteRange(str string, a, b int) string {
 
 // Steps back through the undo history, or forward through the redo history, keeping the text it leaves for the other one. Returns the new text
 func (e *textEdit) step(str string, from, to *[]textSnapshot) string {
-	if len(*from) == 0 { return str }
+	if len(*from) == 0 {
+		return str
+	}
 
 	last := (*from)[len(*from)-1]
 	*from = (*from)[:len(*from)-1]
@@ -183,8 +190,8 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig) string {
 	shift := win.Pressed(glitch.KeyLeftShift) || win.Pressed(glitch.KeyRightShift)
 
 	shortcut := ctrl || super // Note: Cmd on macOS
-	byWord := ctrl || alt // Note: Option on macOS
-	toEnd := super // Note: Cmd with an arrow on macOS
+	byWord := ctrl || alt     // Note: Option on macOS
+	toEnd := super            // Note: Cmd with an arrow on macOS
 	pressed := func(key glitch.Key) bool {
 		return win.JustPressed(key) || win.Repeated(key)
 	}
@@ -297,13 +304,13 @@ func (e *textEdit) handleMouse(str string, hot bool, layout *textLayout) {
 
 // Where the text of an input sits on the screen, and the part of it that is shown
 type textLayout struct {
-	area glitch.Rect // Inside of the text padding
-	line glitch.Rect // Where a line of the text is drawn, which the cursor and the selection fill the height of
-	scale float64 // Of the text, on top of the font scale
-	start, end int // The bytes of the text that are shown
+	area       glitch.Rect // Inside of the text padding
+	line       glitch.Rect // Where a line of the text is drawn, which the cursor and the selection fill the height of
+	scale      float64     // Of the text, on top of the font scale
+	start, end int         // The bytes of the text that are shown
 
 	// Note: Reused between frames, see uiGlobals.textLayout
-	bounds []int // Every rune boundary from start to end
+	bounds  []int     // Every rune boundary from start to end
 	offsets []float64 // The x of each of the bounds, from the left of the area
 }
 
@@ -333,7 +340,9 @@ func (l *textLayout) update(str string, rect glitch.Rect, t TextStyle, e *textEd
 	x := 0.0
 	for i, r := range str[l.start:] {
 		x += global.atlas.RuneAdvance(r, global.fontScale) * l.scale
-		if x > l.area.W() { break }
+		if x > l.area.W() {
+			break
+		}
 
 		l.end = l.start + i + utf8.RuneLen(r)
 		l.bounds = append(l.bounds, l.end)
@@ -388,7 +397,9 @@ func (l *textLayout) span(x1, x2 float64) glitch.Rect {
 // The scale that the text of an input is drawn at, on top of the font scale
 // Note: An auto fit style fits a line of text to the height of the input, rather than fitting the whole text into it, so the text doesn't shrink as it's typed
 func inputTextScale(area glitch.Rect, t TextStyle) float64 {
-	if !t.autoFit { return t.scale }
+	if !t.autoFit {
+		return t.scale
+	}
 
 	scale := area.H() / (global.atlas.UngappedLineHeight() * global.fontScale)
 	if t.fitInteger {
@@ -399,11 +410,13 @@ func inputTextScale(area glitch.Rect, t TextStyle) float64 {
 
 // Draws one line of text at the layout's scale, starting from the x
 func (l *textLayout) drawLine(str string, x float64, t TextStyle) {
-	if str == "" { return }
+	if str == "" {
+		return
+	}
 
 	text := global.getText(str, t, l.area)
 	w := text.Bounds().W() * l.scale
-	text.RectDrawColorMask(global.sorter, glm.R(x, l.line.Min.Y, x + w, l.line.Max.Y), t.color)
+	text.RectDrawColorMask(global.sorter, glm.R(x, l.line.Min.Y, x+w, l.line.Max.Y), t.color)
 }
 
 func textInputId(id eid, str *string, rect glitch.Rect, style Style, config TextInputConfig, cursor SpriteStyle, cursorWidth float64) {
@@ -455,9 +468,9 @@ func textInputId(id eid, str *string, rect glitch.Rect, style Style, config Text
 		layout.drawLine((*str)[layout.start:layout.end], layout.area.Min.X, t)
 	}
 
-	if focused && time.Since(e.lastActive) % cursorBlinkPeriod < cursorBlinkPeriod / 2 {
+	if focused && time.Since(e.lastActive)%cursorBlinkPeriod < cursorBlinkPeriod/2 {
 		x := layout.xOf(e.cursor)
-		drawSprite(layout.span(x, x + cursorWidth), cursor)
+		drawSprite(layout.span(x, x+cursorWidth), cursor)
 	}
 }
 
@@ -486,7 +499,9 @@ func findWordIndexRight(str string, cursorPos int) int {
 
 // Returns the start and end of the word at the byte index, or of the run of spaces if it's on one
 func wordAt(str string, idx int) (int, int) {
-	if str == "" { return 0, 0 }
+	if str == "" {
+		return 0, 0
+	}
 
 	at := idx
 	if at >= len(str) {
@@ -498,13 +513,17 @@ func wordAt(str string, idx int) (int, int) {
 	start := at
 	for start > 0 {
 		r, size := utf8.DecodeLastRuneInString(str[:start])
-		if (r == ' ') != onSpace { break }
+		if (r == ' ') != onSpace {
+			break
+		}
 		start -= size
 	}
 	end := at
 	for end < len(str) {
 		r, size := utf8.DecodeRuneInString(str[end:])
-		if (r == ' ') != onSpace { break }
+		if (r == ' ') != onSpace {
+			break
+		}
 		end += size
 	}
 	return start, end
@@ -533,8 +552,12 @@ func runeBoundary(str string, idx int) int {
 
 // Returns as much of the start of the string as fits in n bytes, without cutting a rune in half
 func fitBytes(str string, n int) string {
-	if n <= 0 { return "" }
-	if len(str) <= n { return str }
+	if n <= 0 {
+		return ""
+	}
+	if len(str) <= n {
+		return str
+	}
 	return str[:runeBoundary(str, n)]
 }
 
@@ -549,6 +572,8 @@ func singleLine(str string) string {
 }
 
 func abs(v float64) float64 {
-	if v < 0 { return -v }
+	if v < 0 {
+		return -v
+	}
 	return v
 }

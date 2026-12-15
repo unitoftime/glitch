@@ -16,10 +16,10 @@ import (
 // Where the runes of a text drawn by TextExt or MultiText land on the screen
 // Note: Reused between frames, so that placing a text doesn't allocate
 type PlacedText struct {
-	carets []glitch.TextCaret
-	origin glm.Vec2 // Where the origin of the text's mesh lands on the screen
-	scale glm.Vec2 // From the units of the text's mesh to the screen
-	rowHeight float64 // On the screen
+	carets    []glitch.TextCaret
+	origin    glm.Vec2 // Where the origin of the text's mesh lands on the screen
+	scale     glm.Vec2 // From the units of the text's mesh to the screen
+	rowHeight float64  // On the screen
 }
 
 // Places the text like TextExt and MultiText draw it in the rect with the style
@@ -43,15 +43,17 @@ func (p *PlacedText) Place(str string, rect glitch.Rect, style TextStyle) {
 
 // The screen rect of a row, from the top of the text down
 func (p *PlacedText) rowRect(row int, minX, maxX float64) glm.Rect {
-	top := p.origin.Y + float64(1 - row) * p.rowHeight // Note: The first row sits above the mesh's origin, see glitch.AppendCarets
-	return glm.R(p.origin.X + minX * p.scale.X, top - p.rowHeight, p.origin.X + maxX * p.scale.X, top)
+	top := p.origin.Y + float64(1-row)*p.rowHeight // Note: The first row sits above the mesh's origin, see glitch.AppendCarets
+	return glm.R(p.origin.X+minX*p.scale.X, top-p.rowHeight, p.origin.X+maxX*p.scale.X, top)
 }
 
 // Returns the byte index of the caret nearest to the position. A position above or below the text picks from its first or last row
 func (p *PlacedText) IndexAt(pos glm.Vec2) int {
-	if len(p.carets) == 0 { return 0 }
+	if len(p.carets) == 0 {
+		return 0
+	}
 
-	lastRow := p.carets[len(p.carets) - 1].Row
+	lastRow := p.carets[len(p.carets)-1].Row
 	row := lastRow
 	if p.rowHeight > 0 {
 		row = int(math.Floor((p.origin.Y + p.rowHeight - pos.Y) / p.rowHeight))
@@ -60,9 +62,13 @@ func (p *PlacedText) IndexAt(pos glm.Vec2) int {
 
 	best, bestDist := 0, math.Inf(1)
 	for _, c := range p.carets {
-		if c.Row < row { continue }
-		if c.Row > row { break }
-		dist := math.Abs(p.origin.X + c.X * p.scale.X - pos.X)
+		if c.Row < row {
+			continue
+		}
+		if c.Row > row {
+			break
+		}
+		dist := math.Abs(p.origin.X + c.X*p.scale.X - pos.X)
 		if dist < bestDist {
 			best, bestDist = c.Index, dist
 		}
@@ -72,13 +78,19 @@ func (p *PlacedText) IndexAt(pos glm.Vec2) int {
 
 // Appends a highlight rect for each row that the bytes from start to end cover
 func (p *PlacedText) AppendRects(dst []glm.Rect, start, end int) []glm.Rect {
-	if start >= end { return dst }
+	if start >= end {
+		return dst
+	}
 
 	row := -1
 	minX, maxX := 0.0, 0.0
 	for _, c := range p.carets {
-		if c.Index < start { continue }
-		if c.Index > end { break }
+		if c.Index < start {
+			continue
+		}
+		if c.Index > end {
+			break
+		}
 		if c.Row != row {
 			if row >= 0 && maxX > minX {
 				dst = append(dst, p.rowRect(row, minX, maxX))
@@ -95,9 +107,9 @@ func (p *PlacedText) AppendRects(dst []glm.Rect, start, end int) []glm.Rect {
 
 // A selection in a text that can't be edited. The text between Anchor and Cursor is selected, in either order
 type TextSelection struct {
-	Anchor, Cursor int // Byte indexes into the text
-	dragging bool // A left press on the text, which selects as it drags until the button is released
-	clicks clickTracker
+	Anchor, Cursor int  // Byte indexes into the text
+	dragging       bool // A left press on the text, which selects as it drags until the button is released
+	clicks         clickTracker
 }
 
 // Returns the selected bytes, start first
@@ -134,7 +146,7 @@ func (s *TextSelection) Update(str string, placed *PlacedText, pressed bool) {
 
 // Tells a double click from two clicks: the second press lands on the same spot soon after the first
 type clickTracker struct {
-	last time.Time
+	last    time.Time
 	lastIdx int
 }
 

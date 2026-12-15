@@ -9,11 +9,11 @@ import (
 // 1. every draw command needs ALL of the data to be sorted
 // 2. you need to simplify the sorting to its all command based imo
 type Sorter struct {
-	DepthTest    bool
-	SoftwareSort SoftwareSortMode
-	DepthBump    bool
-	depthBump    float32
-	currentLayer int8
+	DepthTest        bool
+	SoftwareSort     SoftwareSortMode
+	DepthBump        bool
+	depthBump        float32
+	currentLayer     int8
 	translucentFirst bool // See SetTranslucentFirst
 
 	// States that are used for forming the draw command
@@ -229,8 +229,8 @@ func (s *Sorter) Add(filler GeometryFiller, mat glMat4, mask RGBA, material Mate
 
 // --------------------------------------------------------------------------------
 type cmdList struct {
-	Opaque      []drawCommand // TODO: This is kindof more like the unsorted list
-	Translucent []drawCommand // TODO: This is kindof more like the sorted list
+	Opaque           []drawCommand // TODO: This is kindof more like the unsorted list
+	Translucent      []drawCommand // TODO: This is kindof more like the sorted list
 	TranslucentFirst []drawCommand // Translucent, but drawn before Translucent, see Sorter.SetTranslucentFirst
 
 	opaqueUnbumped bool // Set if an opaque command was added without a depth bump. Then commands can share a depth, so they must draw in the order they were added (See: drawGroupedByMaterial)

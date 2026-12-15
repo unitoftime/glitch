@@ -678,7 +678,7 @@ func (t *Text) RectDrawColorMask(target BatchTarget, bounds Rect, mask RGBA) {
 // Note: Shared by AppendStringVerts and AppendCarets, so that carets land where the text is drawn
 func (a *Atlas) tabStop(x float64, scale float64) float64 {
 	tabWidth := 4.0 * a.runeSize(' ', scale).X
-	return math.Floor(x/tabWidth + 1.0) * tabWidth
+	return math.Floor(x/tabWidth+1.0) * tabWidth
 }
 
 // Returns true if word wrap breaks the line at the space at byte i, because the word after it doesn't fit on the line. The space itself isn't drawn. lineX is how far the pen is along the line
@@ -689,14 +689,14 @@ func (a *Atlas) wrapsAt(text string, i int, lineX float64, scale float64, wrapWi
 	if nextSpaceIdx := strings.Index(text[i+1:], " "); nextSpaceIdx >= 0 {
 		nextWordEnd = i + 1 + nextSpaceIdx
 	}
-	return lineX + a.Measure(text[i:nextWordEnd], scale).W() > wrapWidth
+	return lineX+a.Measure(text[i:nextWordEnd], scale).W() > wrapWidth
 }
 
 // The spot in front of a rune of laid out text, where a caret would go. See AppendCarets
 type TextCaret struct {
-	Index int // The byte of the rune in the string
-	X float64 // How far along its row, in the units of the text's mesh
-	Row int // Counted down from the first row. Rows wrap or start after a newline
+	Index int     // The byte of the rune in the string
+	X     float64 // How far along its row, in the units of the text's mesh
+	Row   int     // Counted down from the first row. Rows wrap or start after a newline
 }
 
 // Lays the string out like a Text draws it (tabs, newlines and word wrap at wrapWidth), and appends a caret in front of each rune plus one at the end. Also returns the bounds that the Text would have
@@ -723,7 +723,7 @@ func (a *Atlas) AppendCarets(dst []TextCaret, str string, scale float64, wordWra
 
 	// Note: Matches the bounds from AppendStringVerts
 	top := lineHeight
-	bot := top - float64(row + 1) * lineHeight
+	bot := top - float64(row+1)*lineHeight
 	return dst, glm.R(0, top, maxX, bot).Norm()
 }
 
@@ -740,14 +740,14 @@ func (t *Text) AppendStringVerts(text string, measure bool) Rect {
 		// On tab, go to the next tabwidth position
 		tab := r == '\t'
 		if tab {
-			t.Dot.X = t.Orig.X + t.atlas.tabStop(t.Dot.X - t.Orig.X, t.scale)
+			t.Dot.X = t.Orig.X + t.atlas.tabStop(t.Dot.X-t.Orig.X, t.scale)
 			continue
 		}
 
 		// If the rune is a newline, then we need to reset the dot for the next line
 		newline := r == '\n'
 		// If we wordwraping and are on a space, check to see if we should go to the next line
-		if t.wordWrap && r == ' ' && t.atlas.wrapsAt(text, i, t.Dot.X - initialDot.X, t.scale, t.wrapRect.W()) {
+		if t.wordWrap && r == ' ' && t.atlas.wrapsAt(text, i, t.Dot.X-initialDot.X, t.scale, t.wrapRect.W()) {
 			newline = true
 		}
 		if newline {
