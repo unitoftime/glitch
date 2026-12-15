@@ -491,6 +491,13 @@ func (a *Atlas) RuneAdvance(r rune, scale float64) float64 {
 	return (scale * float64(a.texture.width) * glyph.Advance) + (a.defaultKerning * scale) // Note: Must match the dot advance in RuneVerts
 }
 
+// Maps the rune to a glyph that draws nothing and moves the pen by advance, in the atlas's units at scale 1 (like UngappedLineHeight). It saves room in laid out text for something that the owner draws over it, ie an inline icon. The owner finds where the rune landed with AppendCarets
+func (a *Atlas) SetBlankGlyph(r rune, advance float64) {
+	a.mapping[r] = Glyph{
+		Advance: (advance - a.defaultKerning) / float64(a.texture.width), // Note: The inverse of RuneAdvance at scale 1, so that the pen moves by exactly advance
+	}
+}
+
 func (a *Atlas) MeasureRune(r rune, scale float64) Rect {
 	// TODO: This could be improved by just calling specialized measurement functions
 	return a.Measure(string(r), scale)

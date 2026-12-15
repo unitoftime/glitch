@@ -36,6 +36,7 @@ type Window struct {
 		justPressed  [InputLast + 1]bool
 		justReleased [InputLast + 1]bool
 		repeated     [InputLast + 1]bool
+		keyMods      [KeyLast + 1]Mods // The modifiers that came with each key's last press or repeat, see KeyMods
 
 		keyboardMouseUsed bool // Set when a key, mouse button or scroll wheel is pressed. Used to track the LastInputDevice
 
@@ -253,11 +254,13 @@ func NewWindow(width, height int, title string, inputConfig WindowConfig) (*Wind
 			switch action {
 			case glfw.Press:
 				win.tmpInput.justPressed[Key(key)] = true
+				win.tmpInput.keyMods[Key(key)] = Mods(mods) & modsAll
 				win.tmpInput.keyboardMouseUsed = true
 			case glfw.Release:
 				win.tmpInput.justReleased[Key(key)] = true
 			case glfw.Repeat:
 				win.tmpInput.repeated[Key(key)] = true
+				win.tmpInput.keyMods[Key(key)] = Mods(mods) & modsAll
 			}
 		})
 
@@ -489,6 +492,15 @@ func (w *Window) JustReleased(key Key) bool {
 		return false
 	}
 	return w.input.justReleased[key]
+}
+
+// Returns the modifiers that were held when the key was last pressed or repeated, so check JustPressed or Repeated first. Only for keyboard keys
+// Note: These come with the key's own event, so they're right even when Pressed isn't. A modifier's release can go missing (ie when a window manager's shortcut grabs the keyboard), which leaves Pressed reporting it held until the window next loses focus
+func (w *Window) KeyMods(key Key) Mods {
+	if key < 0 || key > KeyLast {
+		return 0
+	}
+	return w.input.keyMods[key]
 }
 
 func (w *Window) Repeated(key Key) bool {

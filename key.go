@@ -137,12 +137,21 @@ const (
 	KeyLast         = Key(glfw.KeyLast)
 )
 
+// The modifier keys that were held when a key was pressed, see Window.KeyMods
+type Mods uint8
+
 const (
-	ModShift   = Key(glfw.ModShift)
-	ModControl = Key(glfw.ModControl)
-	ModAlt     = Key(glfw.ModAlt)
-	ModSuper   = Key(glfw.ModSuper)
+	ModShift   = Mods(glfw.ModShift)
+	ModControl = Mods(glfw.ModControl)
+	ModAlt     = Mods(glfw.ModAlt)   // Option on macOS
+	ModSuper   = Mods(glfw.ModSuper) // Cmd on macOS
+
+	modsAll = ModShift | ModControl | ModAlt | ModSuper
 )
+
+func (m Mods) Has(mod Mods) bool {
+	return m&mod != 0
+}
 
 // Mouse buttons
 const (

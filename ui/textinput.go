@@ -38,6 +38,19 @@ func TextInputExt(label string, str *string, rect glitch.Rect, style Style, conf
 	textInputId(getId(label), str, rect, style, config, gStyle.TextCursor.Normal, 2.0)
 }
 
+// Replaces the bytes from start to end of the text that the focused input edits with insert, as one step that undo takes back, and puts the cursor after it. Returns false and changes nothing if the result would be longer than maxLen (0 is no limit)
+// Note: For an edit that comes from outside the input, ie a completion. All or nothing, so that a completion never goes in cut short
+func ReplaceInputText(str *string, start, end int, insert string, maxLen int) bool {
+	if maxLen > 0 && len(*str)-(end-start)+len(insert) > maxLen {
+		return false
+	}
+
+	e := &global.edit
+	e.anchor, e.cursor = start, end
+	*str = e.replaceSelection(*str, insert, 0, editOther)
+	return true
+}
+
 const (
 	maxUndoSteps      = 100
 	doubleClickTime   = 400 * time.Millisecond
@@ -189,48 +202,54 @@ func (e *textEdit) selectedText(str string) string {
 // Note: Moving between rows uses the layout from the start of the frame. It's only off on a frame that both edits the text and moves, which the clamp afterwards keeps safe
 func (e *textEdit) handleKeys(str string, config TextInputConfig, layout *textLayout) string {
 	win := global.win
-	ctrl := win.Pressed(glitch.KeyLeftControl) || win.Pressed(glitch.KeyRightControl)
-	alt := win.Pressed(glitch.KeyLeftAlt) || win.Pressed(glitch.KeyRightAlt)
-	super := win.Pressed(glitch.KeyLeftSuper) || win.Pressed(glitch.KeyRightSuper)
-	shift := win.Pressed(glitch.KeyLeftShift) || win.Pressed(glitch.KeyRightShift)
-
-	shortcut := ctrl || super // Note: Cmd on macOS
-	byWord := ctrl || alt     // Note: Option on macOS
-	toEnd := super            // Note: Cmd with an arrow on macOS
 	pressed := func(key glitch.Key) bool {
 		return win.JustPressed(key) || win.Repeated(key)
 	}
 
-	// Note: Not while a shortcut is held, so that Ctrl+A doesn't also type an 'a'. Except with Alt too, because AltGr sends Ctrl and Alt together, and it does type
-	if typed := win.Typed(); len(typed) > 0 && !(shortcut && !alt) {
+	// Note: Each key reads the modifiers that came with its own press (see glitch.Window.KeyMods), rather than asking which modifiers are down. A modifier can look held after its release went missing, and then every letter would be a shortcut
+
+	// Returns true if the key was pressed with Ctrl (Cmd on macOS) this frame. If repeats is set, the key repeating while it's held counts too
+	shortcut := func(key glitch.Key, repeats bool) bool {
+		if !win.JustPressed(key) && !(repeats && win.Repeated(key)) {
+			return false
+		}
+		m := win.KeyMods(key)
+		return (m.Has(glitch.ModControl) || m.Has(glitch.ModSuper)) && !m.Has(glitch.ModAlt) // Note: Not with Alt, because AltGr sends Ctrl and Alt together, and it types
+	}
+	// Returns how the modifiers that came with the key change what it does: shift extends the selection, byWord moves a word (Ctrl, or Option on macOS), and toEnd moves to the end of the row (Cmd on macOS)
+	cursorMods := func(key glitch.Key) (shift, byWord, toEnd bool) {
+		m := win.KeyMods(key)
+		return m.Has(glitch.ModShift), m.Has(glitch.ModControl) || m.Has(glitch.ModAlt), m.Has(glitch.ModSuper)
+	}
+
+	// Note: Typed text never holds a shortcut's letter (ie the 'a' of Ctrl+A), because the window only types keypresses that aren't shortcuts
+	if typed := win.Typed(); len(typed) > 0 {
 		str = e.replaceSelection(str, layout.filter(string(typed)), config.MaxLen, editTyping)
 	}
 	if layout.multiline && (pressed(glitch.KeyEnter) || pressed(glitch.KeyKPEnter)) {
 		str = e.replaceSelection(str, "\n", config.MaxLen, editTyping)
 	}
 
-	if shortcut {
-		switch {
-		case win.JustPressed(glitch.KeyA):
-			e.anchor = 0
-			e.moveTo(len(str), true)
-		case win.JustPressed(glitch.KeyC):
-			if e.hasSelection() {
-				win.SetClipboard(e.selectedText(str))
-			}
-		case win.JustPressed(glitch.KeyX):
-			if e.hasSelection() {
-				win.SetClipboard(e.selectedText(str))
-				str = e.replaceSelection(str, "", 0, editOther)
-			}
-		case win.JustPressed(glitch.KeyV):
-			// Note: Empty in the browser, where pasted text comes in through Window.Pasted instead
-			str = e.replaceSelection(str, layout.filter(win.Clipboard()), config.MaxLen, editOther)
-		case pressed(glitch.KeyY), shift && pressed(glitch.KeyZ):
-			str = e.step(str, &e.redo, &e.undo)
-		case pressed(glitch.KeyZ):
-			str = e.step(str, &e.undo, &e.redo)
+	switch {
+	case shortcut(glitch.KeyA, false):
+		e.anchor = 0
+		e.moveTo(len(str), true)
+	case shortcut(glitch.KeyC, false):
+		if e.hasSelection() {
+			win.SetClipboard(e.selectedText(str))
 		}
+	case shortcut(glitch.KeyX, false):
+		if e.hasSelection() {
+			win.SetClipboard(e.selectedText(str))
+			str = e.replaceSelection(str, "", 0, editOther)
+		}
+	case shortcut(glitch.KeyV, false):
+		// Note: Empty in the browser, where pasted text comes in through Window.Pasted instead
+		str = e.replaceSelection(str, layout.filter(win.Clipboard()), config.MaxLen, editOther)
+	case shortcut(glitch.KeyY, true), shortcut(glitch.KeyZ, true) && win.KeyMods(glitch.KeyZ).Has(glitch.ModShift):
+		str = e.step(str, &e.redo, &e.undo)
+	case shortcut(glitch.KeyZ, true):
+		str = e.step(str, &e.undo, &e.redo)
 	}
 	if pasted := win.Pasted(); pasted != "" {
 		str = e.replaceSelection(str, layout.filter(pasted), config.MaxLen, editOther)
@@ -239,6 +258,7 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig, layout *textLa
 	rowStart, rowEnd := layout.rowAround(e.cursor)
 	rowStart, rowEnd = runeBoundary(str, rowStart), runeBoundary(str, rowEnd) // Note: Kept inside the text, which an edit above can have shortened
 	if pressed(glitch.KeyBackspace) {
+		_, byWord, toEnd := cursorMods(glitch.KeyBackspace)
 		start := prevRune(str, e.cursor)
 		if toEnd {
 			start = rowStart
@@ -248,6 +268,7 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig, layout *textLa
 		str = e.deleteRange(str, start, e.cursor)
 	}
 	if pressed(glitch.KeyDelete) {
+		_, byWord, toEnd := cursorMods(glitch.KeyDelete)
 		end := nextRune(str, e.cursor)
 		if toEnd {
 			end = rowEnd
@@ -258,6 +279,7 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig, layout *textLa
 	}
 
 	if pressed(glitch.KeyLeft) {
+		shift, byWord, toEnd := cursorMods(glitch.KeyLeft)
 		start, _ := e.selection()
 		switch {
 		case toEnd:
@@ -271,6 +293,7 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig, layout *textLa
 		}
 	}
 	if pressed(glitch.KeyRight) {
+		shift, byWord, toEnd := cursorMods(glitch.KeyRight)
 		_, end := e.selection()
 		switch {
 		case toEnd:
@@ -285,6 +308,7 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig, layout *textLa
 	}
 	if layout.multiline {
 		if pressed(glitch.KeyUp) {
+			shift, _, toEnd := cursorMods(glitch.KeyUp)
 			if toEnd {
 				e.moveTo(0, shift)
 			} else {
@@ -292,6 +316,7 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig, layout *textLa
 			}
 		}
 		if pressed(glitch.KeyDown) {
+			shift, _, toEnd := cursorMods(glitch.KeyDown)
 			if toEnd {
 				e.moveTo(len(str), shift)
 			} else {
@@ -300,14 +325,18 @@ func (e *textEdit) handleKeys(str string, config TextInputConfig, layout *textLa
 		}
 	}
 	if win.JustPressed(glitch.KeyHome) {
-		if ctrl {
+		m := win.KeyMods(glitch.KeyHome)
+		shift := m.Has(glitch.ModShift)
+		if m.Has(glitch.ModControl) {
 			e.moveTo(0, shift)
 		} else {
 			e.moveTo(rowStart, shift)
 		}
 	}
 	if win.JustPressed(glitch.KeyEnd) {
-		if ctrl {
+		m := win.KeyMods(glitch.KeyEnd)
+		shift := m.Has(glitch.ModShift)
+		if m.Has(glitch.ModControl) {
 			e.moveTo(len(str), shift)
 		} else {
 			e.moveTo(rowEnd, shift)
