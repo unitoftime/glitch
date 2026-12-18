@@ -9,6 +9,7 @@ const (
 	BlendModeNone BlendMode = iota
 	BlendModeNormal
 	BlendModeMultiply
+	BlendModeScreen // Brightens what is under it and never goes past white. It doesn't depend on draw order, so overlapping lights mix their colors
 )
 
 type blendModeData struct {
@@ -21,6 +22,7 @@ var blendModeLut []blendModeData = []blendModeData{
 	// BlendModeNormal: {gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA},
 	// BlendModeNormal: {gl.SRC_ALPHA, gl.ONE},
 	BlendModeMultiply: {gl.DST_COLOR, gl.ZERO},
+	BlendModeScreen: {gl.ONE, gl.ONE_MINUS_SRC_COLOR}, // Note: src + dst * (1 - src), with src premultiplied
 }
 
 type DepthMode uint8
