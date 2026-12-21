@@ -354,8 +354,9 @@ func Clear() {
 
 	clearDebug()
 
-	// If the dragged element wasn't drawn last frame (eg its panel was closed mid-drag), then end the drag
-	if global.dragId != invalidId && !global.dragSeen {
+	// If the dragged element wasn't drawn last frame (eg its panel was closed mid-drag), then end the drag once it's let go
+	// Note: Not while it's still held, because a scroll view only draws what's in view. So scrolling the dragged element out of view would drop it. A drop slot under the pointer still takes the drag when it's let go
+	if global.dragId != invalidId && !global.dragSeen && !global.pointer.down[PointerPrimary] {
 		global.stopDragging = true
 	}
 	global.dragSeen = false
