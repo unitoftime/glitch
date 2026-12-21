@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"math"
 	"runtime"
-	"strings"
 	"syscall/js"
 	"unsafe"
 )
@@ -125,30 +124,12 @@ var (
 )
 
 func (contextWatcher) OnMakeCurrent(context interface{}) {
-	// context must be a WebGLRenderingContext js.Value.
+	// context must be a WebGL2RenderingContext js.Value.
 	c = context.(js.Value)
 
 	versionStr = GetString(VERSION)
 	fmt.Println("Version:", versionStr)
 
-	// Determine the webgl mode to operate in
-	if strings.HasPrefix(versionStr, "WebGL 1.0") {
-		fmt.Println("Switching to WebGL 1.0 mode")
-		webgl1Mode = true
-	} else {
-		if strings.HasPrefix(versionStr, "WebGL 2.0") {
-			fmt.Println("Switching to WebGL 2.0 mode")
-			webgl1Mode = false
-		} else {
-			fmt.Println("Was unable to determine webgl mode from version string! Sticking with webgl1 mode!")
-			webgl1Mode = true
-		}
-	}
-
-	// TODO: Some APIs need to be unsupported in webgl1 mode
-
-	// WebGL1
-	// TODO: Some of these have webgl1 and webgl2 usages, you'd have to check where it gets used to see how we use it
 	fnBufferSubData = c.Get("bufferSubData").Call("bind", c)
 	fnBufferData = c.Get("bufferData").Call("bind", c)
 	fnCreateBuffer = c.Get("createBuffer").Call("bind", c)
@@ -189,12 +170,9 @@ func (contextWatcher) OnMakeCurrent(context interface{}) {
 	fnTexImage2D = c.Get("texImage2D").Call("bind", c)
 	fnTexSubImage2D = c.Get("texSubImage2D").Call("bind", c)
 
-	// WebGL2 Only
-	if !webgl1Mode {
-		fnBindVertexArray = c.Get("bindVertexArray").Call("bind", c)
-		fnCreateVertexArray = c.Get("createVertexArray").Call("bind", c)
-		fnDeleteVertexArray = c.Get("deleteVertexArray").Call("bind", c)
-	}
+	fnBindVertexArray = c.Get("bindVertexArray").Call("bind", c)
+	fnCreateVertexArray = c.Get("createVertexArray").Call("bind", c)
+	fnDeleteVertexArray = c.Get("deleteVertexArray").Call("bind", c)
 }
 func (contextWatcher) OnDetach() {
 	c = js.Null()
@@ -203,7 +181,6 @@ func (contextWatcher) OnDetach() {
 // c is the current WebGL context, or nil if there is no current context.
 var c js.Value
 var versionStr string
-var webgl1Mode bool
 
 func sliceToByteSlice(s any) []byte {
 	switch s := s.(type) {
@@ -395,9 +372,6 @@ func byteSliceToTypedArray(s []byte) (js.Value, int) {
 
 func GenVertexArrays() Buffer {
 	return Buffer{Value: fnCreateVertexArray.Invoke()}
-	// if webgl1Mode {
-	// 	return CreateBuffer()
-	// }
 }
 
 // TODO: right now I force you to make them 1 at a time
@@ -407,11 +381,6 @@ func GenBuffers() Buffer {
 
 func BindVertexArray(b Buffer) {
 	fnBindVertexArray.Invoke(b.Value)
-
-	// if webgl1Mode {
-	// 	BindBuffer(ARRAY_BUFFER, b)
-	// 	return
-	// }
 }
 
 func DeleteBuffers(b Buffer) {
@@ -705,7 +674,6 @@ func Disable(cap Enum) {
 // 	c.Call("drawArrays", int(mode), first, count)
 // }
 
-// TODO - webgl1 won't work until I change all calls to this to use UNSIGNED_BYTE or UNSIGNED_SHORT as the type (ty Enum). https://registry.khronos.org/OpenGL-Refpages/es2.0/xhtml/glDrawElements.xml
 func DrawElements(mode Enum, count int, ty Enum, offset int) {
 	fnDrawElements.Invoke(int(mode), count, int(ty), offset)
 	// c.Call("drawElements", int(mode), count, int(ty), offset)

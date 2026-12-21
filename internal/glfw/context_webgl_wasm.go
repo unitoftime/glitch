@@ -4,51 +4,12 @@
 package glfw
 
 import (
-	"fmt"
+	"errors"
 	"syscall/js"
 )
 
-type webglSupport struct {
-	WebGLRenderingContext  bool // WebGL1
-	WebGLRenderingContext2 bool // WebGl2
-}
-
-func (s webglSupport) String() string {
-	return fmt.Sprintf(
-		"WebGLRenderingContext: %v | WebGLRenderingContext2: %v",
-		s.WebGLRenderingContext, s.WebGLRenderingContext2,
-	)
-}
-
-func getWebglSupport() webglSupport {
-	support := webglSupport{}
-
-	{
-		webgl := js.Global().Get("WebGLRenderingContext")
-		support.WebGLRenderingContext = false
-		if !webgl.Equal(js.Null()) {
-			if !webgl.Equal(js.Undefined()) {
-				support.WebGLRenderingContext = true
-			}
-		}
-	}
-
-	{
-		webgl2 := js.Global().Get("WebGLRenderingContext2")
-		support.WebGLRenderingContext2 = false
-		if !webgl2.Equal(js.Null()) {
-			if !webgl2.Equal(js.Undefined()) {
-				support.WebGLRenderingContext2 = true
-			}
-		}
-	}
-
-	return support
-}
-
+// Note: WebGL2 only, because every shader is written for it (#version 300 es)
 func newContext(canvas js.Value, ca *contextAttributes) (js.Value, error) {
-	support := getWebglSupport()
-
 	attrs := map[string]interface{}{
 		"alpha":                           ca.Alpha,
 		"depth":                           ca.Depth,
@@ -61,49 +22,15 @@ func newContext(canvas js.Value, ca *contextAttributes) (js.Value, error) {
 	}
 
 	gl := canvas.Call("getContext", "webgl2", attrs)
-	if !gl.Equal(js.Null()) {
+	if !gl.IsNull() {
 		return gl, nil
 	}
 
-	// if !gl.Equal(js.Null()) {
-	// 	//		ext := gl.Call("getExtension", "WEBGL_lose_context")
-	// 	// TODO - this isn't working?
-	// 	ext := gl.Call("getExtension", "WEBKIT_WEBGL_depth_texture")
-	// 	//		ext := gl.Call("getExtension", "WEBGL_depth_texture") // windows?
-	// 	log.Println("DepthTexture Extension: ", ext)
-	// }
-
-	// --- Fallbacks ---
-	// TODO: Is this worth falling back to?
-	// fmt.Println("Failed to create webgl2 context, trying experimental-webgl2")
-	// gl = canvas.Call("getContext", "experimental-webgl2", attrs)
-	// if !gl.Equal(js.Null()) {
-	// 	return gl, nil
-	// }
-
-	fmt.Println("Failed to create webgl2 context, trying webgl1")
-	gl = canvas.Call("getContext", "webgl", attrs)
-	if !gl.Equal(js.Null()) {
-		return gl, nil
+	if js.Global().Get("WebGL2RenderingContext").IsUndefined() {
+		return js.Value{}, errors.New("the browser doesn't support webgl2")
 	}
-
-	fmt.Println("Failed to create webgl2 and webgl1 context, trying experimental-webgl")
-	gl = canvas.Call("getContext", "experimental-webgl", attrs)
-	if !gl.Equal(js.Null()) {
-		return gl, nil
-	}
-
-	// TODO: Not sure what WebGLDebugUtils is, or if its worth falling back to
-	// if !gl.Equal(js.Null()) {
-	// 	debug := js.Global().Get("WebGLDebugUtils")
-	// 	if debug.Equal(js.Undefined()) {
-	// 		return gl, errors.New("No debugging for WebGL.")
-	// 	}
-	// 	gl = debug.Call("makeDebugContext", gl)
-	// 	return gl, nil
-	// }
-
-	return js.Value{}, fmt.Errorf("webgl context creation error. Browser Support: %s", support.String())
+	// Note: Usually hardware acceleration is off, or the browser blocks the graphics driver
+	return js.Value{}, errors.New("the browser supports webgl2, but couldn't create a context")
 }
 
 type contextAttributes struct {
