@@ -604,7 +604,14 @@ func (t *Text) SetWordWrap(wrap bool, wrapRect Rect) {
 	// }
 }
 
+// Resets the text to an empty string
 func (t *Text) Clear() {
+	t.currentString = ""
+	t.bounds = Rect{}
+	t.clearMesh()
+}
+
+func (t *Text) clearMesh() {
 	t.Orig = Vec2{}
 	t.Dot = t.Orig
 	t.mesh.Clear()
@@ -621,7 +628,7 @@ func (t *Text) Set(str string) {
 }
 
 func (t *Text) regenerate() {
-	t.Clear()
+	t.clearMesh()
 	t.bounds = t.AppendStringVerts(t.currentString, false)
 	t.generated = t.settings()
 }
@@ -856,215 +863,3 @@ func (t *Text) AppendStringVerts(text string, measure bool) Rect {
 	// // 	dot[0], // TODO - this is wrong if because this is the length of the last line, we need the length of the longest line
 	// // 	dot[1] + fixedToFloat(a.ascent)/1024)
 }
-
-// //--------------------------------------------------------------------------------
-// //--------------------------------------------------------------------------------
-// //--------------------------------------------------------------------------------
-// //--------------------------------------------------------------------------------
-// func NewAtlas(face font.Face, runes []rune, config AtlasConfig) *Atlas {
-// 	metrics := face.Metrics()
-// 	// fmt.Println("Metrics: ", fixedToFloat(metrics.Height), fixedToFloat(metrics.Ascent), fixedToFloat(metrics.Descent))
-// 	atlas := &Atlas{
-// 		// face: face,
-// 		mapping: make(map[rune]Glyph),
-// 		ascent: fixedToFloat(metrics.Ascent),
-// 		descent: fixedToFloat(metrics.Descent),
-// 		height: fixedToFloat(metrics.Height),
-// 		border: int(config.Border),
-// 		pixelPerfect: !config.Smooth, // TODO - not sure this is exactly right. You could presumably want a bilinear filtered texture but anti-aliasing turned off on the text.
-// 		defaultKerning: config.Kerning,
-// 	}
-
-// 	border := int(config.Border)
-// 	basePadding := config.Padding
-// 	size := config.TextureSize
-// 	fixedSize := fixed.I(size)
-// 	fSize := float64(size)
-
-// 	blackImg := image.NewRGBA(image.Rect(0, 0, size, size))
-// 	draw.Draw(blackImg, blackImg.Bounds(), image.NewUniform(color.Black), image.ZP, draw.Src)
-
-// 	img := image.NewRGBA(image.Rect(0, 0, size, size))
-// 	// draw.Draw(img, img.Bounds(), image.NewUniform(color.Alpha{0}), image.ZP, draw.Src)
-// 	// Note: In case you want to see the boundary of each rune, uncomment this
-// 	// draw.Draw(img, img.Bounds(), image.NewUniform(color.Black), image.ZP, draw.Src)
-
-// 	padding := fixed.I(basePadding + (2 * atlas.border)) // Padding for runes drawn to atlas
-// 	startDot := fixed.P(padding.Floor(), (atlas.ascent + padding).Floor()) // Starting point of the dot
-// 	dot := startDot
-// 	for i, r := range runes {
-// 		// https://developer.apple.com/library/archive/documentation/TextFonts/Conceptual/CocoaTextArchitecture/Art/glyphterms_2x.png
-// 		bounds, mask, maskp, adv, ok := face.Glyph(dot, r)
-// 		if !ok { panic("Missing rune!") }
-// 		bearingRect, _, _ := face.GlyphBounds(r)
-
-// 		// if r == 'R' {
-// 		// 	fmt.Printf("%T\n", mask)
-// 		// 	// fmt.Println(mask)
-// 		// 	outputFile, err := os.Create("testR.png")
-// 		// 	if err != nil { panic(err) }
-// 		// 	png.Encode(outputFile, mask)
-// 		// 	outputFile.Close()
-// 		// }
-
-// 		// Instead of flooring we convert from fixed int to float manually (mult by 10^6 then floor, cast and divide by 10^6). I think this is slightly more accurate but it's hard to tell so I'll leave old code below
-// 		//		log.Println("Rune: ", string(r), " - BearingRect: ", bearingRect)
-// 		bearingX := float64((bearingRect.Min.X * 1000000).Floor()) / (1000000 * fSize)
-// 		bearingY := float64((-bearingRect.Max.Y * 1000000).Floor()) / (1000000 * fSize)
-
-// 		//		advance := float32((adv * 1000000).Floor())/(1000000 * fSize) // TODO - why doesn't this work?
-// 		// log.Println("Rune: ", string(r), " - BearingX: ", float32(bearingRect.Min.X.Floor())/fSize)
-// 		// log.Println("Rune: ", string(r), " - BearingX: ", bearingX)
-// 		// log.Println("Rune: ", string(r), " - BearingY: ", float32(-bearingRect.Max.Y.Floor())/fSize)
-// 		// log.Println("Rune: ", string(r), " - BearingY: ", bearingY)
-
-// 		// Before: Single draw which wouldn't have a border
-// 		// draw.Draw(img, bounds, mask, maskp, draw.Src)
-
-// 		// After: 9 offset draws in every direction, then a normal draw
-// 		// Draw nine slots around
-// 		// // x = dist * cos(pi/2)
-// 		// diagDist := int(float64(border) * 1.0 / math.Sqrt(2))
-// 		// draw.DrawMask(img, bounds.Add(image.Point{border, 0}), blackImg, image.Point{}, mask, maskp, draw.Over)
-// 		// draw.DrawMask(img, bounds.Add(image.Point{diagDist, diagDist}), blackImg, image.Point{}, mask, maskp, draw.Over)
-// 		// draw.DrawMask(img, bounds.Add(image.Point{diagDist, -diagDist}), blackImg, image.Point{}, mask, maskp, draw.Over)
-
-// 		// draw.DrawMask(img, bounds.Add(image.Point{-border, 0}), blackImg, image.Point{}, mask, maskp, draw.Over)
-// 		// draw.DrawMask(img, bounds.Add(image.Point{-diagDist, diagDist}), blackImg, image.Point{}, mask, maskp, draw.Over)
-// 		// draw.DrawMask(img, bounds.Add(image.Point{-diagDist, -diagDist}), blackImg, image.Point{}, mask, maskp, draw.Over)
-
-// 		// draw.DrawMask(img, bounds.Add(image.Point{0, border}), blackImg, image.Point{}, mask, maskp, draw.Over)
-// 		// draw.DrawMask(img, bounds.Add(image.Point{0, -border}), blackImg, image.Point{}, mask, maskp, draw.Over)
-
-// 		// // Draw shadow
-// 		// shadow := 1
-// 		// draw.DrawMask(img, bounds.Add(image.Point{border + shadow, border + shadow}), blackImg, image.Point{}, mask, maskp, draw.Over)
-// 		// // draw.DrawMask(img, bounds.Add(image.Point{0, -border-shadow}), blackImg, image.Point{}, mask, maskp, draw.Over)
-
-// 		if border > 0 && config.Smooth {
-// 			// Draw nine slots around
-// 			// x = dist * cos(pi/2)
-// 			diagDist := int(float64(border) * 1.0 / math.Sqrt(2))
-// 			// diagDist := int(float64(border)/2)
-// 			draw.DrawMask(img, bounds.Add(image.Point{border, 0}), blackImg, image.Point{}, mask, maskp, draw.Over)
-// 			draw.DrawMask(img, bounds.Add(image.Point{diagDist, diagDist}), blackImg, image.Point{}, mask, maskp, draw.Over)
-// 			draw.DrawMask(img, bounds.Add(image.Point{diagDist, -diagDist}), blackImg, image.Point{}, mask, maskp, draw.Over)
-
-// 			draw.DrawMask(img, bounds.Add(image.Point{-border, 0}), blackImg, image.Point{}, mask, maskp, draw.Over)
-// 			draw.DrawMask(img, bounds.Add(image.Point{-diagDist, diagDist}), blackImg, image.Point{}, mask, maskp, draw.Over)
-// 			draw.DrawMask(img, bounds.Add(image.Point{-diagDist, -diagDist}), blackImg, image.Point{}, mask, maskp, draw.Over)
-
-// 			draw.DrawMask(img, bounds.Add(image.Point{0, border}), blackImg, image.Point{}, mask, maskp, draw.Over)
-// 			draw.DrawMask(img, bounds.Add(image.Point{0, -border}), blackImg, image.Point{}, mask, maskp, draw.Over)
-// 		}
-
-// 		draw.Draw(img, bounds, mask, maskp, draw.Over)
-// 		// draw.DrawMask(img, bounds, blackImg, image.Point{}, mask, maskp, draw.Src)
-
-// 		atlas.mapping[r] = Glyph{
-// 			// Advance: float64(adv.Floor() + (2*border))/fSize,
-// 			Advance: float64(adv.Floor())/fSize,
-// 			//			Bearing: Vec2{float32(bearingRect.Min.X.Floor())/fSize, float32((-bearingRect.Max.Y).Floor())/fSize},
-// 			//Advance: advance,
-// 			Bearing: Vec2{bearingX, bearingY},
-// 			BoundsUV: R(
-// 				float64(bounds.Min.X - atlas.border)/fSize, float64(bounds.Min.Y - atlas.border)/fSize,
-// 				float64(bounds.Max.X + atlas.border)/fSize, float64(bounds.Max.Y + atlas.border)/fSize),
-// 		}
-
-// 		// Usual next dot location
-// 		nextDotX := dot.X + adv + padding
-// 		nextDotY := dot.Y
-
-// 		// Exit if we are at the end
-// 		if (i+1) >= len(runes) { break }
-
-// 		// If the rune after this one pushes us too far then loop around
-// 		nextAdv, ok := face.GlyphAdvance(runes[i+1])
-// 		if !ok { panic("Missing rune!") }
-// 		if nextDotX + nextAdv >= fixedSize {
-// 			// log.Println("Ascending!")
-// 			nextDotX = startDot.X
-// 			nextDotY = dot.Y + atlas.ascent + padding
-// 		}
-// 		// log.Println(nextDotX, nextDotY)
-// 		dot = fixed.Point26_6{nextDotX, nextDotY}
-// 	}
-
-// 	// This just disables anti-aliasing by snapping pixels to either white or transparent
-// 	// if atlas.pixelPerfect {
-// 	// 	imgBounds := img.Bounds()
-// 	// 	for x := imgBounds.Min.X; x < imgBounds.Max.X; x++ {
-// 	// 		for y := imgBounds.Min.Y; y < imgBounds.Max.Y; y++ {
-// 	// 			rgba := img.RGBAAt(x, y)
-// 	// 			if rgba.A > 0 {
-// 	// 				rgba.A = 255
-// 	// 				img.Set(x, y, color.White)
-// 	// 			}
-// 	// 		}
-// 	// 	}
-// 	// }
-
-// 	// This runs a box filter based on the border side
-// 	if atlas.border != 0 && !config.Smooth {
-// 		// Only border this way for pixel fonts
-// 		// Finds white pixels and draws borders around the edges
-// 		imgBounds := img.Bounds()
-// 		for x := imgBounds.Min.X; x < imgBounds.Max.X; x++ {
-// 			for y := imgBounds.Min.Y; y < imgBounds.Max.Y; y++ {
-// 				rgba := img.RGBAAt(x, y)
-// 				if (rgba != color.RGBA{255, 255, 255, 255}) {
-// 					continue // If the pixel is not white, then it doesnt trigger a border
-// 				}
-
-// 				box := image.Rect(x-atlas.border, y-atlas.border, x+atlas.border, y+atlas.border)
-// 				for xx := box.Min.X; xx <= box.Max.X; xx++ {
-// 					for yy := box.Min.Y; yy <= box.Max.Y; yy++ {
-// 						rgba := img.RGBAAt(xx, yy)
-// 						if rgba.A == 0 {
-// 							// Only add a border to transparent pixels
-// 							img.Set(xx, yy, color.Black)
-// 						}
-// 					}
-// 				}
-// 			}
-// 		}
-
-// 		// Finds transparent pixels and draws borders inward on non-transparent pixels
-// 		// imgBounds := img.Bounds()
-// 		// for x := imgBounds.Min.X; x < imgBounds.Max.X; x++ {
-// 		// 	for y := imgBounds.Min.Y; y < imgBounds.Max.Y; y++ {
-// 		// 		rgba := img.RGBAAt(x, y)
-// 		// 		if rgba.A != 0 {
-// 		// 			continue // Skip if pixel is not fully transparent
-// 		// 		}
-
-// 		// 		box := image.Rect(x-atlas.border, y-atlas.border, x+atlas.border, y+atlas.border)
-// 		// 		for xx := box.Min.X; xx <= box.Max.X; xx++ {
-// 		// 			for yy := box.Min.Y; yy <= box.Max.Y; yy++ {
-// 		// 				rgba := img.RGBAAt(xx, yy)
-// 		// 				if rgba.A != 0 {
-// 		// 					// Only add a border to transparent pixels
-// 		// 					rgba.R = 0
-// 		// 					rgba.G = 0
-// 		// 					rgba.B = 0
-// 		// 					img.Set(xx, yy, rgba)
-// 		// 				}
-// 		// 			}
-// 		// 		}
-// 		// 	}
-// 		// }
-// 	}
-
-// 	// // outputFile is a File type which satisfies Writer interface
-// 	// outputFile, err := os.Create("test.png")
-// 	// if err != nil { panic(err) }
-// 	// png.Encode(outputFile, img)
-// 	// outputFile.Close()
-
-// 	atlas.texture = NewTexture(img, config.Smooth)
-// 	atlas.defaultMaterial = DefaultMaterial(atlas.texture)
-
-// 	// fmt.Println("TextAtlas: ", atlas.texture.width, atlas.texture.height)
-// 	return atlas
-// }

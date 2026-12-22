@@ -75,6 +75,10 @@ func (m *Mesh) Bounds() Box {
 
 // TODO - should this be more like draw?
 func (m *Mesh) Append(m2 *Mesh) {
+	if len(m2.positions) == 0 {
+		return // Skip: Blank mesh
+	}
+
 	currentElement := uint32(len(m.positions))
 	for i := range m2.indices {
 		m.indices = append(m.indices, currentElement+m2.indices[i])
@@ -85,14 +89,41 @@ func (m *Mesh) Append(m2 *Mesh) {
 	m.colors = append(m.colors, m2.colors...)
 	m.texCoords = append(m.texCoords, m2.texCoords...)
 
-	m.bounds = m.bounds.Union(m2.bounds)
+	m.growBounds(int(currentElement), m2.bounds)
 }
 
 func (m *Mesh) Clone() *Mesh {
 	clone := NewMesh()
 	clone.Append(m)
+	clone.origin = m.origin
 
 	return clone
+}
+
+// Grows the bounds to cover geometry that was just appended, where start is the number of positions that the mesh had before it
+// Note: The first geometry sets the bounds rather than growing them, because the zero value of the bounds is a point at (0, 0, 0) and not an empty box
+func (m *Mesh) growBounds(start int, bounds Box) {
+	if start == 0 {
+		m.bounds = bounds
+	} else {
+		m.bounds = m.bounds.Union(bounds)
+	}
+}
+
+// Like growBounds, but measures the positions from start onward
+func (m *Mesh) growBoundsToPositions(start int) {
+	if start >= len(m.positions) {
+		return
+	}
+
+	lo, hi := m.positions[start], m.positions[start]
+	for _, p := range m.positions[start+1:] {
+		for i := range p {
+			lo[i] = min(lo[i], p[i])
+			hi[i] = max(hi[i], p[i])
+		}
+	}
+	m.growBounds(start, Box{Min: lo.Float64(), Max: hi.Float64()})
 }
 
 // Changes the origin point of the mesh by translating all the geometry to the new origin. This shouldn't be called frequently
@@ -103,8 +134,7 @@ func (originalMesh *Mesh) WithSetOrigin(newOrigin Vec3) *Mesh {
 	} // Skip if we've already translated this amount
 	// delta := pos.Sub(m.translation)
 
-	newMesh := NewMesh()
-	newMesh.Append(originalMesh)
+	newMesh := originalMesh.Clone()
 	// TODO - should I do this in a different order?
 	delta := glv3(newMesh.origin.Sub(newOrigin))
 	for i := range newMesh.positions {
@@ -176,7 +206,7 @@ func (m *Mesh) AppendQuadMesh(bounds Rect, uvBounds Rect, color RGBA) {
 	m.colors = append(m.colors, colors...)
 	m.texCoords = append(m.texCoords, texCoords...)
 
-	m.bounds = m.bounds.Union(bounds.ToBox())
+	m.growBounds(int(currentElement), bounds.ToBox())
 }
 
 // --------------------------------------------------------------------------------
@@ -262,6 +292,7 @@ func NewCubeMesh(size float64) *Mesh {
 
 	col := glVec4{1.0, 1.0, 1.0, 1.0}
 	colors := []glVec4{
+		col, col, col, col,
 		col, col, col, col,
 		col, col, col, col,
 		col, col, col, col,
@@ -353,8 +384,8 @@ func NewCubeMesh(size float64) *Mesh {
 		texCoords: texCoords,
 		indices:   indices,
 		bounds: Box{
-			Min: Vec3{-size, -size, -size},
-			Max: Vec3{size, size, size},
+			Min: Vec3{-size / 2, -size / 2, -size / 2},
+			Max: Vec3{size / 2, size / 2, size / 2},
 		},
 	}
 }

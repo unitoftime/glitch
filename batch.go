@@ -271,42 +271,7 @@ func (b *Batch) Add(filler GeometryFiller, matrix glMat4, mask RGBA, material Ma
 		b.mesh.positions = append(b.mesh.positions, matrix.Apply(mesh.positions[i]))
 	}
 
-	// Calculate the bounding box of the mesh we just merged in
-	// Because we already figured out the first index of the new mesh (ie `currentElement`) we can just slice off the end of the new mesh
-	posBuf := b.mesh.positions[int(currentElement):]
-	min := posBuf[0]
-	max := posBuf[0]
-	for i := range posBuf {
-		// X
-		if posBuf[i][0] < min[0] {
-			min[0] = posBuf[i][0]
-		}
-		if posBuf[i][0] > max[0] {
-			max[0] = posBuf[i][0]
-		}
-
-		// Y
-		if posBuf[i][1] < min[1] {
-			min[1] = posBuf[i][1]
-		}
-		if posBuf[i][1] > max[1] {
-			max[1] = posBuf[i][1]
-		}
-
-		// Z
-		if posBuf[i][2] < min[2] {
-			min[2] = posBuf[i][2]
-		}
-		if posBuf[i][2] > max[2] {
-			max[2] = posBuf[i][2]
-		}
-	}
-
-	newBounds := Box{
-		Min: Vec3{float64(min[0]), float64(min[1]), float64(min[2])},
-		Max: Vec3{float64(max[0]), float64(max[1]), float64(max[2])},
-	}
-	b.mesh.bounds = b.mesh.bounds.Union(newBounds)
+	b.mesh.growBoundsToPositions(int(currentElement))
 
 	if len(mesh.normals) > 0 {
 		renormalizeMat := matrix.Inv().Transpose()

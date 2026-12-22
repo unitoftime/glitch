@@ -158,6 +158,7 @@ func (g *GeomDraw) FillRect2(mesh *Mesh, rect Rect, mat glMat4) {
 			glVec3{float32(min[0]), float32(min[1]), float32(min[2])},
 			glVec3{float32(min[0]), float32(max[1]), float32(min[2])},
 		)
+		mesh.growBoundsToPositions(int(currentElement))
 	}
 
 	{
@@ -212,6 +213,7 @@ func (g *GeomDraw) FillRect(rect Rect) *Mesh {
 		colors:    colors,
 		texCoords: texCoords,
 		indices:   inds,
+		bounds:    rect.ToBox(),
 	}
 }
 
@@ -244,53 +246,11 @@ func (g *GeomDraw) Ellipse(mesh *Mesh, center Vec3, size Vec2, rotation float64,
 		panic("TODO - Fill Ellipse")
 	}
 
-	alpha := rotation
-
-	a := math.Max(size.X, size.Y) // SemiMajorAxis
-	b := math.Min(size.X, size.Y) // SemiMinorAxis
-	// TODO - Rotate pi/2 if width < height?
-	e := math.Sqrt(1 - (b*b)/(a*a)) // Eccintricity
-
-	points := make([]Vec3, g.Divisions, g.Divisions)
-	radians := 0.0
+	points := EllipsePoints(size, rotation, g.Divisions)
 	for i := range points {
-		eCos := (e * math.Cos(radians))
-		r := b / (math.Sqrt(1 - (eCos * eCos)))
-
-		points[i] = center.Add(Vec3{
-			r * math.Cos(radians-alpha),
-			r * math.Sin(radians-alpha),
-			0,
-		})
-		radians += 2 * math.Pi / float64(g.Divisions)
+		points[i] = center.Add(points[i])
 	}
-	// Append last point
-	{
-		eCos := (e * math.Cos(radians))
-		r := b / (math.Sqrt(1 - (eCos * eCos)))
-		// r := a * (1 - e * e) / (1 + (e * math.Cos(radians - alpha)))
-		// r := l / (1 + (e * math.Cos(radians - alpha)))
-		lastPoint := center.Add(Vec3{
-			r * math.Cos(radians-alpha),
-			r * math.Sin(radians-alpha),
-			0,
-		})
-		points = append(points, lastPoint)
-	}
-
-	// // Circle only
-	// points := make([]Vec3, g.Divisions, g.Divisions)
-	// radians := 0.0
-	// for i := range points {
-	// 	points[i] = center.Add(Vec3{
-	// 		radius * float32(math.Cos(radians)),
-	// 		(22.0/32.0) * radius * float32(math.Sin(radians)),
-	// 		0,
-	// 	})
-	// 	radians += 2 * math.Pi / float64(g.Divisions)
-	// }
-	// // Append last point
-	// points = append(points, center.Add(Vec3{radius, 0, 0}))
+	points = append(points, points[0]) // Close the loop
 
 	g.LineStrip(mesh, points, width)
 }
@@ -434,6 +394,7 @@ func (g *GeomDraw) Line(mesh *Mesh, a, b Vec3, lastAngle, nextAngle float64, wid
 	}
 
 	mesh.positions = append(mesh.positions, positions...)
+	mesh.growBoundsToPositions(int(currentElement))
 	mesh.colors = append(mesh.colors, colors...)
 	mesh.texCoords = append(mesh.texCoords, texCoords...)
 
@@ -441,42 +402,21 @@ func (g *GeomDraw) Line(mesh *Mesh, a, b Vec3, lastAngle, nextAngle float64, wid
 }
 
 // Point generation functions:
+
+// Returns points around the ellipse, where size is its radius along each axis before it's rotated
 func EllipsePoints(size Vec2, rotation float64, divisions int) []Vec3 {
-	alpha := rotation
-
-	a := math.Max(size.X, size.Y) // SemiMajorAxis
-	b := math.Min(size.X, size.Y) // SemiMinorAxis
-	// TODO - Rotate pi/2 if width < height?
-	e := math.Sqrt(1 - (b*b)/(a*a)) // Eccintricity
-
-	points := make([]Vec3, divisions, divisions)
-	radians := 0.0
+	points := make([]Vec3, divisions)
 	for i := range points {
-		eCos := (e * math.Cos(radians))
-		r := b / (math.Sqrt(1 - (eCos * eCos)))
+		radians := 2 * math.Pi * float64(i) / float64(divisions)
+		sin, cos := math.Sincos(radians)
+		r := size.X * size.Y / math.Hypot(size.Y*cos, size.X*sin)
 
 		points[i] = Vec3{
-			r * math.Cos(radians-alpha),
-			r * math.Sin(radians-alpha),
+			r * math.Cos(radians-rotation),
+			r * math.Sin(radians-rotation),
 			0,
 		}
-		radians += 2 * math.Pi / float64(divisions)
 	}
-
-	// TODO - not needed when doing polygon
-	// // Append last point
-	// {
-	// 	eCos := (e * math.Cos(radians))
-	// 	r := b / (math.Sqrt(1 - (eCos * eCos)))
-	// 	// r := a * (1 - e * e) / (1 + (e * math.Cos(radians - alpha)))
-	// 	// r := l / (1 + (e * math.Cos(radians - alpha)))
-	// 	lastPoint := Vec3{
-	// 		float32(r * math.Cos(radians - alpha)),
-	// 		float32(r * math.Sin(radians - alpha)),
-	// 		0,
-	// 	}
-	// 	points = append(points, lastPoint)
-	// }
 
 	return points
 }

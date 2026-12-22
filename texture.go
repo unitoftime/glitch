@@ -56,11 +56,15 @@ type Texture struct {
 	smooth        bool
 }
 
+// Returns the image as RGBA with tightly packed pixels, which is how they get uploaded
 func toRgba(img image.Image) *image.RGBA {
-	// Short circuit if already RGBA
+	// Short circuit if already packed RGBA. Note: A SubImage isn't packed, because it shares the pixels of the larger image that it's cut from
 	rgba, isRGBA := img.(*image.RGBA)
 	if isRGBA {
-		return rgba
+		rowSize := 4 * rgba.Rect.Dx()
+		if rgba.Stride == rowSize && len(rgba.Pix) == rowSize*rgba.Rect.Dy() {
+			return rgba
+		}
 	}
 
 	// Else migrate it to the correct pixel format

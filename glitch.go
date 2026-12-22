@@ -356,7 +356,8 @@ func (g *globalBatcher) Add(filler GeometryFiller, mat glMat4, mask RGBA, materi
 	global.metric.add++
 
 	// 1. If you switch materials, then draw the last one
-	if material != g.material {
+	// Note: The shader is checked too, because Shader.SetUniform binds its shader without changing the material
+	if material != g.material || state.shader != material.shader {
 		// fmt.Printf("setmaterial (old -> new):\n%+v\n%+v\n", g.material, material)
 
 		global.metric.setMaterial++

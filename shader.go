@@ -162,6 +162,7 @@ func openglEquals(a, b any) bool {
 
 // Binds the shader and sets the uniform
 func (s *Shader) SetUniform(name string, value any) bool {
+	global.flush() // Pending geometry was added before this change, so draw it with the old value
 	setShader(s)
 	return s.setUniform(name, value)
 }

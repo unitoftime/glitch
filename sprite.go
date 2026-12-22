@@ -54,7 +54,7 @@ func (s Sprite) WithSetOrigin(origin Vec3) Sprite {
 
 // TODO: DEPRECATE!!!
 func (s Sprite) WithResetOrigin() Sprite {
-	return s.WithSetOrigin(s.mesh.origin.Scaled(-1, -1, -1))
+	return s.WithSetOrigin(Vec3{})
 }
 
 // func (s *Sprite) DrawToBatch(target *Batch, matrix Mat4) {
@@ -115,6 +115,10 @@ func (s *Sprite) SetTextureBounds(bounds Rect) {
 	s.mesh.positions[1] = glVec3{float32(meshBounds.Max.X), float32(meshBounds.Min.Y), float32(0.0)}
 	s.mesh.positions[2] = glVec3{float32(meshBounds.Min.X), float32(meshBounds.Min.Y), float32(0.0)}
 	s.mesh.positions[3] = glVec3{float32(meshBounds.Min.X), float32(meshBounds.Max.Y), float32(0.0)}
+
+	// Note: The new geometry is centered, so any origin that was set is gone
+	s.mesh.origin = Vec3{}
+	s.mesh.bounds = meshBounds.ToBox()
 
 	s.mesh.texCoords[0] = glVec2{float32(s.uvBounds.Max.X), float32(s.uvBounds.Min.Y)}
 	s.mesh.texCoords[1] = glVec2{float32(s.uvBounds.Max.X), float32(s.uvBounds.Max.Y)}
