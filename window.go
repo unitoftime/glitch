@@ -74,8 +74,10 @@ type Window struct {
 
 	lastUpdateTime time.Time
 
+	// Where to restore the window to when it goes back to windowed
 	lastWinPos  glm.IVec2
 	lastWinSize glm.IVec2
+	fillsScreen bool // Set while in windowed fullscreen, see SetWindowedFullscreen
 }
 
 type repeatData struct {
@@ -161,6 +163,7 @@ func NewWindow(width, height int, title string, inputConfig WindowConfig) (*Wind
 
 				// Maximized must be set false because we are going to Fill the monitor manually
 				win.config.Maximized = false
+				win.fillsScreen = true
 
 				// Set a restore point since we are starting borderless windowed
 				{
@@ -400,11 +403,10 @@ func (w *Window) Update() {
 		if w.Pressed(key) {
 			w.repeatTracker[i].dur += dt
 
-			if w.repeatTracker[i].dur > w.repeatDelay {
-				if w.repeatTracker[i].dur > w.repeatPeriod {
-					w.repeatTracker[i].dur -= w.repeatPeriod
-					w.tmpInput.repeated[key] = true
-				}
+			if over := w.repeatTracker[i].dur - w.repeatDelay; over > 0 {
+				// Note: Drops the repeats that a long frame missed, rather than firing them on the frames after it
+				w.repeatTracker[i].dur = w.repeatDelay - w.repeatPeriod + (over % w.repeatPeriod)
+				w.tmpInput.repeated[key] = true
 			}
 		} else {
 			w.repeatTracker[i].dur = 0
@@ -648,6 +650,7 @@ func (w *Window) SetWindowedFullscreen() {
 
 		// Update the config value
 		w.config.Fullscreen = false
+		w.fillsScreen = true
 	})
 }
 
@@ -716,7 +719,13 @@ func (w *Window) setSwap() {
 	}
 }
 
+// Saves where the window is, so that it can be restored
+// Note: Does nothing if the window already covers the screen, because that isn't a place to restore it to
 func (w *Window) saveLastWindow() {
+	if w.config.Fullscreen || w.fillsScreen {
+		return
+	}
+
 	x, y := w.window.GetPos()
 	w.lastWinPos = glm.IVec2{x, y}
 	width, height := w.window.GetSize()
@@ -724,6 +733,7 @@ func (w *Window) saveLastWindow() {
 }
 
 func (w *Window) restoreLastWindow() {
+	w.fillsScreen = false
 	w.window.SetWindowed(w.lastWinPos.X, w.lastWinPos.Y, w.lastWinSize.X, w.lastWinSize.Y)
 }
 

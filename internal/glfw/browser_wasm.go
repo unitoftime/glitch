@@ -451,10 +451,7 @@ func SetupEventListeners(w *Window) {
 		// fmt.Println("BLUR")
 		w.focused = false
 
-		// Attempt to clear keys
-		for key := range w.keys {
-			w.keys[key] = Release
-		}
+		w.releaseInputs()
 		// animationFrameChan <- struct{}{}
 
 		if w.focusCallback != nil {
@@ -476,10 +473,7 @@ func SetupEventListeners(w *Window) {
 			if state == "hidden" {
 				w.hidden = true
 
-				// TODO - clear mouse input too?
-				for key := range w.keys {
-					w.keys[key] = Release
-				}
+				w.releaseInputs()
 				// animationFrameChan <- struct{}{}
 			} else if state == "visible" {
 				w.hidden = false
@@ -627,6 +621,12 @@ type Window struct {
 	rafOnce                 sync.Once
 
 	touches js.Value // Hacky mouse-emulation-via-touch.
+}
+
+// Releases every held key and mouse button. For when the page loses the input, because then their release events never arrive
+func (w *Window) releaseInputs() {
+	clear(w.keys) // Note: Release is the zero value
+	w.mouseButton = [mouseButtonMax]Action{}
 }
 
 func (w *Window) SetPos(xpos, ypos int) {
@@ -1570,7 +1570,7 @@ var qwertyKeyNameMap map[Key]string = map[Key]string{
 	KeyZ:            "z",
 	KeyLeftBracket:  "[",
 	KeyBackslash:    "\\",
-	KeyRightBracket: "[",
+	KeyRightBracket: "]",
 	//	"KeyGraveAccent": KeyGraveAccent,
 	// "KeyWorld1": KeyWorld1,
 	// "KeyWorld2": KeyWorld2,

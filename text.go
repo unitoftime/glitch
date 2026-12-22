@@ -691,10 +691,10 @@ func (a *Atlas) tabStop(x float64, scale float64) float64 {
 // Returns true if word wrap breaks the line at the space at byte i, because the word after it doesn't fit on the line. The space itself isn't drawn. lineX is how far the pen is along the line
 // Note: Shared by AppendStringVerts and AppendCarets, so that carets land where the text is drawn
 func (a *Atlas) wrapsAt(text string, i int, lineX float64, scale float64, wrapWidth float64) bool {
-	// If there is no next space, then we measure the rest of the line
+	// The word ends at the next space or newline. If there is neither, then we measure the rest of the text
 	nextWordEnd := len(text)
-	if nextSpaceIdx := strings.Index(text[i+1:], " "); nextSpaceIdx >= 0 {
-		nextWordEnd = i + 1 + nextSpaceIdx
+	if wordLen := strings.IndexAny(text[i+1:], " \n"); wordLen >= 0 {
+		nextWordEnd = i + 1 + wordLen
 	}
 	return lineX+a.Measure(text[i:nextWordEnd], scale).W() > wrapWidth
 }

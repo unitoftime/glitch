@@ -102,7 +102,7 @@ func (t *Texture) initialize(pixels []uint8) {
 		t.texture = gl.CreateTexture()
 		gl.BindTexture(gl.TEXTURE_2D, t.texture)
 
-		gl.TexImage2DFull(gl.TEXTURE_2D, 0, gl.RGBA, t.width, t.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+		t.mainthreadAllocate(pixels)
 
 		// TODO - webgl doesn't support CLAMP_TO_BORDER
 		// GL_CLAMP_TO_EDGE: The coordinate will simply be clamped between 0 and 1.
@@ -128,6 +128,12 @@ func (t *Texture) initialize(pixels []uint8) {
 	})
 
 	runtime.SetFinalizer(t, (*Texture).delete)
+}
+
+// Allocates the texture's GPU storage at its current size, replacing any that it had. Nil pixels leave the contents undefined
+// Note: The texture must be bound
+func (t *Texture) mainthreadAllocate(pixels []uint8) {
+	gl.TexImage2DFull(gl.TEXTURE_2D, 0, gl.RGBA, t.width, t.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
 }
 
 func (t *Texture) GenerateMipmap() {

@@ -315,6 +315,12 @@ func Clear() {
 	global.mouseCaughtLastFrame = global.mouseCaught
 	global.mouseCaught = false
 
+	// If the pointer was already up last frame, then a press that is still set belongs to an element that wasn't drawn to take the release (eg its panel was closed while it was held). So forget it, otherwise the element would start a drag with nothing held once it's drawn again
+	// Note: Must run before the pointer updates, because the element takes its release while drawing the frame that the pointer goes up
+	if !global.pointer.down[PointerPrimary] {
+		global.downId = invalidId
+	}
+
 	global.updatePointer()
 
 	global.debugMesh.Draw(global.sorter, glitch.Mat4Ident) // TODO: Its a little weird to draw this on the clear. but it should technically work
