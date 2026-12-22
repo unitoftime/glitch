@@ -144,20 +144,9 @@ func (g *GeomDraw) FillRect2(mesh *Mesh, rect Rect, mat glMat4) {
 
 	{
 		bounds := rect.Box()
-		min := glv3(bounds.Min)
-		max := glv3(bounds.Max)
-		if mat != glMat4Ident {
-			min = mat.Apply(min)
-			max = mat.Apply(max)
-		}
-
-		// TODO: Depth? Right now I just do min[2] b/c max and min should be on same Z axis
-		mesh.positions = append(mesh.positions,
-			glVec3{float32(max[0]), float32(max[1]), float32(min[2])},
-			glVec3{float32(max[0]), float32(min[1]), float32(min[2])},
-			glVec3{float32(min[0]), float32(min[1]), float32(min[2])},
-			glVec3{float32(min[0]), float32(max[1]), float32(min[2])},
-		)
+		var corners [4]glVec3
+		mat.applyRect(&corners, glv3(bounds.Min), glv3(bounds.Max))
+		mesh.positions = append(mesh.positions, corners[:]...)
 		mesh.growBoundsToPositions(int(currentElement))
 	}
 

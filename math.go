@@ -60,12 +60,36 @@ type glMat4 [16]float32
 var Mat4Ident = glm.Mat4Ident
 var glMat4Ident = glm4(glm.Mat4Ident)
 
+// Returns true if the matrix only scales and moves things on the XY plane, so that a rect stays a rect (ie there is no rotation or skew)
+func (m *glMat4) keepsAxes() bool {
+	return m[i4_0_1] == 0 && m[i4_0_2] == 0 && m[i4_1_0] == 0 && m[i4_1_2] == 0
+}
+
 func (m *glMat4) Apply(v glVec3) glVec3 {
 	return glVec3{
 		m[i4_0_0]*v[0] + m[i4_1_0]*v[1] + m[i4_2_0]*v[2] + m[i4_3_0], // w = 1.0
 		m[i4_0_1]*v[0] + m[i4_1_1]*v[1] + m[i4_2_1]*v[2] + m[i4_3_1], // w = 1.0
 		m[i4_0_2]*v[0] + m[i4_1_2]*v[1] + m[i4_2_2]*v[2] + m[i4_3_2], // w = 1.0
 	}
+}
+
+// Writes the transformed corners of the flat rect from min to max, in the order that quad geometry uses: top right, bottom right, bottom left, top left
+func (m *glMat4) applyRect(dst *[4]glVec3, min, max glVec3) {
+	if m.keepsAxes() {
+		// Fast path: The rect stays lined up with the axes, so two corners give the other two
+		min = m.Apply(min)
+		max = m.Apply(max)
+		dst[0] = glVec3{max[0], max[1], min[2]}
+		dst[1] = glVec3{max[0], min[1], min[2]}
+		dst[2] = min
+		dst[3] = glVec3{min[0], max[1], min[2]}
+		return
+	}
+
+	dst[0] = m.Apply(max)
+	dst[1] = m.Apply(glVec3{max[0], min[1], min[2]})
+	dst[2] = m.Apply(min)
+	dst[3] = m.Apply(glVec3{min[0], max[1], min[2]})
 }
 
 // TODO: untested. Is this right? I guess v[0] = 0?

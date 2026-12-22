@@ -121,17 +121,8 @@ func (s quadGeom) Fill(pool *BufferPool, mat glMat4, mask RGBA, texture *Texture
 			min := glVec3{-w - s.origin[0], -h - s.origin[1], -s.origin[2]}
 			max := glVec3{w - s.origin[0], h - s.origin[1], -s.origin[2]}
 
-			if mat != glMat4Ident {
-				min = mat.Apply(min)
-				max = mat.Apply(max)
-			}
-
-			// TODO: Depth? Right now I just do min[2] b/c max and min should be on same Z axis
 			posBuf := *(destBuffs[bufIdx]).(*[]glVec3)
-			posBuf[0] = glVec3{max[0], max[1], min[2]}
-			posBuf[1] = glVec3{max[0], min[1], min[2]}
-			posBuf[2] = glVec3{min[0], min[1], min[2]}
-			posBuf[3] = glVec3{min[0], max[1], min[2]}
+			mat.applyRect((*[4]glVec3)(posBuf), min, max)
 
 		case shaders.ColorRGBA:
 			colBuf := *(destBuffs[bufIdx]).(*[]glVec4)
