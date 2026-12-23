@@ -10,7 +10,7 @@ package gl
 import (
 	// "encoding/binary"
 	"fmt"
-	"math"
+	"math/bits"
 	"runtime"
 	"syscall/js"
 	"unsafe"
@@ -36,20 +36,24 @@ var jsMemoryBuffer, jsMemoryFloat32, jsMemoryInt32, jsMemoryUint32 js.Value
 var jsMemoryBufferVec2, jsMemoryBufferVec3, jsMemoryBufferVec4 js.Value
 var jsMemoryBufferMat4 js.Value
 
+// TODO: Reasonable default?
+const copyBufferStartSize = 16 * 1024 * 1024
+
+// The most bytes that one texture upload copies through the copy buffer. A larger upload is split into bands of rows, so that a big texture (like a 64 MB spritesheet) doesn't need a JS allocation of its own size, which low memory machines fail
+const maxTexUploadBytes = copyBufferStartSize
+
 func init() {
-	// TODO: Reasonable default?
-	resizeJavascriptCopyBuffer(16 * 1024 * 1024) // x * MB
+	resizeJavascriptCopyBuffer(copyBufferStartSize)
 }
 
 func resizeJavascriptCopyBuffer(size int) {
-	if currentJsMemorySize > size {
+	if currentJsMemorySize >= size {
 		return // Nothing to do, we are already large enough
 	}
 
-	// Else do a resize. Always remaining a multiple of 2. // TODO: Is it important to be a multiple of 2? Could also just do: currentJsMemorySize = size
-	div := 1 + int(math.Log2(float64(size)))
-	currentJsMemorySize = int(math.Exp2(float64(div)))
-	println("Resize copybuffer: ", size, div, currentJsMemorySize)
+	// Else grow to the smallest power of two that fits, so that a slowly growing size doesn't reallocate every time
+	currentJsMemorySize = 1 << bits.Len(uint(size-1))
+	println("Resize copybuffer: ", size, currentJsMemorySize)
 
 	// TODO - Can I do something like this to avoid the extra copy?: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WebAssembly/Memory
 	jsMemory = uint8Array.New(currentJsMemorySize)
@@ -1028,6 +1032,13 @@ func ShaderSource(s Shader, src string) {
 // }
 
 func TexImage2DFull(target Enum, level int, format1 Enum, width, height int, format Enum, ty Enum, data []byte) {
+	if len(data) > maxTexUploadBytes {
+		// Too big for one copy, so allocate the storage empty and fill it in bands
+		fnTexImage2D.Invoke(int(target), level, int(format1), width, height, 0, int(format), int(ty), nil)
+		TexSubImage2D(target, level, 0, 0, width, height, format, ty, data)
+		return
+	}
+
 	array, length := byteSliceToTypedArray(data)
 	if !array.IsNull() {
 		subarray := array.Call("subarray", 0, length)
@@ -1037,7 +1048,23 @@ func TexImage2DFull(target Enum, level int, format1 Enum, width, height int, for
 	}
 }
 
+// Note: Data over the upload cap must be exactly `height` rows of equal size, because it's split by row
 func TexSubImage2D(target Enum, level int, x, y, width, height int, format, ty Enum, data []byte) {
+	if len(data) <= maxTexUploadBytes || height <= 1 { // Note: A single row can't be split
+		texSubImage2D(target, level, x, y, width, height, format, ty, data)
+		return
+	}
+
+	rowBytes := len(data) / height
+	bandRows := max(1, maxTexUploadBytes/rowBytes)
+	for row := 0; row < height; row += bandRows {
+		rows := min(bandRows, height-row)
+		texSubImage2D(target, level, x, y+row, width, rows, format, ty, data[row*rowBytes:(row+rows)*rowBytes])
+	}
+}
+
+// Uploads the data with one copy through the copy buffer
+func texSubImage2D(target Enum, level int, x, y, width, height int, format, ty Enum, data []byte) {
 	array, length := byteSliceToTypedArray(data)
 	if !array.IsNull() {
 		subarray := array.Call("subarray", 0, length)
